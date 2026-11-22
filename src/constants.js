@@ -224,3 +224,27 @@ export function getEarthTerrainAt(x, y) {
     // 26% Grasslands & Savannas (moderate moisture)
     return { isOcean: false, isMountain, type: 'grassland', ...EARTH_SURFACE_STATS.landBreakdown.grassland, elevation: terrainElev };
 }
+
+export function getContinuousElevationAt(x, y) {
+    const wx = wrapX(x);
+    let base = 0;
+    if (y < 1720) {
+        // Smooth cliff plateau transition around y = 1680..1720
+        const t = Math.max(0, Math.min(1, (1720 - y) / 40));
+        base = 32 * t * t * (3 - 2 * t);
+    }
+    const terr = getEarthTerrainAt(wx, y);
+    return base + (terr.elevation || 0);
+}
+
+export function getTerrainSlopeAt(x, y) {
+    const step = 48;
+    const elev = getContinuousElevationAt(x, y);
+    const eRight = getContinuousElevationAt(x + step, y);
+    const eLeft = getContinuousElevationAt(x - step, y);
+    const eDown = getContinuousElevationAt(x, Math.min(WORLD_H - 120, y + step));
+    const eUp = getContinuousElevationAt(x, Math.max(1200, y - step));
+    const gx = (eRight - eLeft) / (2 * step);
+    const gy = (eDown - eUp) / (2 * step);
+    return { elev, gx, gy, steepness: Math.hypot(gx, gy) };
+}

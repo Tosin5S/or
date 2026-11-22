@@ -563,8 +563,18 @@ export const rendererMethods = {
             ctx.stroke();
         }
 
-        // Water Physics Visuals: Swimming Ripples, Water-Bender Wave Surf, or Drowning Splash
+        // Water Physics Visuals: Swimming Ripples, Water-Bender Wave Surf, Reflection, or Drowning Splash
         if (u.inWater) {
+            ctx.save();
+            // Subtle flipped water reflection shimmer
+            ctx.globalAlpha = 0.22;
+            ctx.scale(1, -0.45);
+            ctx.fillStyle = u.hasOneRing ? '#facc15' : (isEnemy ? '#ef4444' : (u.tribeColor || '#38bdf8'));
+            ctx.beginPath();
+            ctx.ellipse(0, -14, 7, 11, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
             ctx.save();
             ctx.strokeStyle = u.isDrowning ? '#f87171' : (u.waterBendingSurf ? '#38bdf8' : '#bae6fd');
             ctx.lineWidth = u.waterBendingSurf ? 2.4 : 1.6;
@@ -910,7 +920,7 @@ export const rendererMethods = {
     },
 
     renderCombatAndArrowVFX(ctx, invTilt) {
-        const hero = this.villagers.find(v => v.isT101s);
+        const hero = (typeof this.getRingBearer === 'function' ? this.getRingBearer() : null) || this.villagers.find(v => v.isT101s);
         if (hero) {
             this.enemies.filter(e => e.controlledByRing).forEach(p => {
                 const hx = wrapDX(this.cam.x, hero.x);
@@ -924,6 +934,48 @@ export const rendererMethods = {
                 ctx.quadraticCurveTo((hx + px) * 0.5, Math.min(hy, py) - 45, px, py);
                 ctx.stroke();
             });
+        }
+
+        // Death Tumble / Ragdoll Fall Animations
+        if (Array.isArray(this.dyingUnits) && this.dyingUnits.length > 0) {
+            const viewHalfW = (this.canvas.width * 0.65) / this.cam.zoom;
+            for (let i = 0; i < this.dyingUnits.length; i++) {
+                const d = this.dyingUnits[i];
+                const dx = wrapDX(this.cam.x, d.x);
+                if (Math.abs(dx) > viewHalfW + 80) continue;
+                const dy = d.y - this.cam.y;
+                const alpha = Math.max(0, Math.min(1, d.life / Math.min(1.5, d.maxLife * 0.35)));
+                const sc = (d.isBoss ? 1.7 : 1.0) * (d.childScale || 1.0);
+                ctx.save();
+                ctx.translate(dx, dy);
+                ctx.scale(1, invTilt);
+                ctx.globalAlpha = alpha;
+
+                // Ground bounce shadow
+                const sh = Math.max(0.35, 1 - (d.z || 0) / 110);
+                ctx.fillStyle = `rgba(10, 14, 18, ${(0.34 * sh).toFixed(2)})`;
+                ctx.beginPath();
+                ctx.ellipse(0, 3, 12 * sc * sh, 5 * sc * sh, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Tumbling body silhouette
+                ctx.translate(0, -(d.z || 0));
+                ctx.rotate(d.rot || 0);
+                ctx.scale(sc, sc);
+                ctx.fillStyle = d.isEnemy ? '#991b1b' : (d.color || '#0f766e');
+                ctx.strokeStyle = '#1e293b';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.roundRect(-5, -14, 10, 14, 3);
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = '#e4b796';
+                ctx.beginPath();
+                ctx.arc(0, -18, 4.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+                ctx.restore();
+            }
         }
     
         this.afterimages.forEach(a => {
@@ -940,13 +992,27 @@ export const rendererMethods = {
         this.slashRibbons.forEach(s => {
             const sx = wrapDX(this.cam.x, s.x);
             const sy = s.y - this.cam.y;
+            const alpha = Math.max(0, Math.min(1, s.life / 0.26));
             ctx.save();
             ctx.translate(sx, sy);
-            ctx.scale(s.facing, invTilt);
+            ctx.scale(1, invTilt);
+            if (typeof s.angle === 'number') {
+                ctx.rotate(s.angle);
+            } else if (s.facing < 0) {
+                ctx.rotate(Math.PI);
+            }
+            ctx.globalAlpha = alpha;
             ctx.strokeStyle = s.color;
-            ctx.lineWidth = 4;
+            ctx.lineWidth = 5.5 * alpha + 1.5;
+            ctx.lineCap = 'round';
             ctx.beginPath();
-            ctx.arc(0, 0, 22, -Math.PI * 0.45, Math.PI * 0.45);
+            ctx.arc(0, 0, s.radius || 24, -Math.PI * 0.42, Math.PI * 0.42);
+            ctx.stroke();
+            // Bright inner impact smear core
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2.0 * alpha;
+            ctx.beginPath();
+            ctx.arc(0, 0, (s.radius || 24) - 1, -Math.PI * 0.32, Math.PI * 0.32);
             ctx.stroke();
             ctx.restore();
         });

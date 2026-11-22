@@ -1,7 +1,8 @@
 import {
     WORLD_W, WORLD_H, RIVER_Y, CONTINENTS, AGE_EPOCHS,
     FIGHTING_STYLES, BENDING_SPECS, ARMY_FORMATIONS, BUILDING_SPECS,
-    wrapX, wrapDX, wrappedDist, SpatialGrid, getEarthTerrainAt
+    wrapX, wrapDX, wrappedDist, SpatialGrid, getEarthTerrainAt,
+    getContinuousElevationAt, getTerrainSlopeAt
 } from './constants.js';
 import { TribalAudioEngine } from './audio.js';
 import { uiMethods } from './ui.js';
@@ -146,8 +147,11 @@ export class PrehistoricPlanetaryGame {
         this.sonicRings = [];
         this.fallingMeteors = [];
         this.blackHoles = [];
+        this.dyingUnits = [];
         this.floatTexts = [];
         this.riverFish = [];
+        this.windVx = 12;
+        this.windVy = 4;
 
         this.time = 0;
         this.fps = 60;
@@ -191,9 +195,8 @@ export class PrehistoricPlanetaryGame {
     }
 
     getTerrainElevation(x, y) {
-        if (y < 1680) return 32;
         if (this.isPointOnBridge(x, y)) return 10;
-        return getEarthTerrainAt(x, y).elevation || 0;
+        return getContinuousElevationAt(x, y);
     }
 
     createVillager(x, y, name, isT101s = false) {
@@ -933,24 +936,46 @@ export class PrehistoricPlanetaryGame {
     }
 
     spawnParabolicArrow(shooter, targetX, targetY, arrowKind = 'broadhead', targetEntity = null) {
-        const dist = Math.max(60, wrappedDist(shooter.x, shooter.y, targetX, targetY));
+        const dx = wrapDX(shooter.x, targetX);
+        const dy = targetY - shooter.y;
+        const dist = Math.max(40, Math.hypot(dx, dy));
+        const gravity = 360;
+        const horizSpeed = arrowKind === 'phoenix' ? 305 : (arrowKind === 'gale' ? 385 : 340);
+        const flightTime = Math.max(0.28, Math.min(2.1, dist / horizSpeed));
+        const startElev = this.getTerrainElevation(shooter.x, shooter.y);
+        const targetElev = this.getTerrainElevation(targetX, targetY);
+        const z0 = 18 + (shooter.z || 0);
+        const z1 = Math.max(0, targetElev - startElev);
+        // True 3D ballistic initial velocities (vx, vy, vz) solving z(T) = z0 + vz*T - 0.5*g*T^2 = z1
+        const vx = dx / flightTime;
+        const vy = dy / flightTime;
+        const vz = (z1 - z0 + 0.5 * gravity * flightTime * flightTime) / flightTime;
+        const isEnemyShot = Boolean(shooter.aiOwnerId || (Array.isArray(this.enemies) && this.enemies.includes(shooter)));
         this.projectiles.push({
             isArrow: true,
+            kind: arrowKind,
             arrowKind,
-            owner: 'player',
+            owner: isEnemyShot ? 'enemy' : 'player',
+            shooterId: shooter.id || null,
             startX: shooter.x,
             startY: shooter.y,
             x: shooter.x,
             y: shooter.y,
-            z: 18,
+            z: z0,
+            vx,
+            vy,
+            vz,
+            gravity,
+            age: 0,
+            maxFlightTime: flightTime + 0.8,
             targetX: wrapX(targetX),
             targetY,
             targetEntity,
             progress: 0,
-            speed: Math.max(0.55, Math.min(1.45, 310 / dist)),
+            speed: 1 / flightTime,
             arcHeight: Math.min(165, Math.max(48, dist * 0.34)),
-            damage: shooter.attack * (arrowKind === 'phoenix' ? 1.45 : 1.15),
-            angle: 0,
+            damage: (shooter.attack || 18) * (arrowKind === 'phoenix' ? 1.45 : 1.15),
+            angle: Math.atan2(vy - vz, vx),
             trail: []
         });
     }
@@ -1866,11 +1891,14 @@ export class PrehistoricPlanetaryGame {
             return;
         }
 
-        // Crescent Slash Ribbon & Clash Sparks
+        // Directional Crescent Slash Ribbon & Clash Sparks
+        const attackAngle = Math.atan2(target.y - u.y, wrapDX(u.x, target.x));
         this.slashRibbons.push({
-            x: u.x + u.facing * 18,
-            y: u.y - 12,
+            x: wrapX(u.x + Math.cos(attackAngle) * 18),
+            y: u.y + Math.sin(attackAngle) * 12 - 12,
             facing: u.facing,
+            angle: attackAngle,
+            radius: u.hasOneRing ? 28 : 22,
             color: u.hasOneRing ? '#f43f5e' : (FIGHTING_STYLES[u.fightingStyle]?.color || '#fbbf24'),
             life: 0.26
         });
@@ -1897,7 +1925,11 @@ export class PrehistoricPlanetaryGame {
 
         target.hp -= dmg;
         target.hitFlash = 0.18;
-        const kbForce = (u.hasOneRing || u.isT101s ? 240 : 145) * (u.comboStep === 2 ? 1.4 : 1.0);
+        if (u.hasOneRing || u.comboStep === 2 || dmg >= 36) {
+            u._hitStopTimer = Math.max(u._hitStopTimer || 0, 0.052);
+            target._hitStopTimer = Math.max(target._hitStopTimer || 0, 0.058);
+        }
+        const kbForce = (u.hasOneRing ? 240 : 145) * (u.comboStep === 2 ? 1.4 : 1.0);
         this.applyKnockback(target, u.x, u.y, kbForce);
 
         if (target.hp <= 0) {
@@ -2027,6 +2059,30 @@ export class PrehistoricPlanetaryGame {
     handleUnitDeath(u, cause = 'Fell in battle', killer = null, isEnemy = false) {
         if (!u || u._deadHandled) return;
         u._deadHandled = true;
+        // Spawn physical ragdoll / death tumble body so fallen units don't vanish abruptly
+        if (Array.isArray(this.dyingUnits)) {
+            if (this.dyingUnits.length >= 40) this.dyingUnits.shift();
+            const kvx = (u.kx || 0) * 0.85 + (u.vx || 0) * 0.35 + (Math.random() - 0.5) * 35;
+            const kvy = (u.ky || 0) * 0.85 + (u.vy || 0) * 0.35 + (Math.random() - 0.5) * 20;
+            this.dyingUnits.push({
+                x: u.x,
+                y: u.y,
+                z: Math.max(4, u.z || 4),
+                vx: kvx,
+                vy: kvy,
+                vz: Math.max(95, Math.min(210, 95 + Math.hypot(kvx, kvy) * 0.45)),
+                rot: 0,
+                vRot: (kvx >= 0 ? 1 : -1) * (6 + Math.random() * 6),
+                facing: u.facing || 1,
+                color: u.tribeColor || u.color || '#0f766e',
+                name: u.name,
+                isEnemy,
+                isBoss: Boolean(u.isBoss),
+                childScale: u.childScale || 1.0,
+                life: 5.0,
+                maxLife: 5.0
+            });
+        }
         if (u.hasOneRing) {
             this.removeOneRing(cause, true);
             this.parryRings.push({ x: u.x, y: u.y, radius: 14, maxRadius: 130, color: '#facc15', life: 0.7 });
@@ -2096,9 +2152,94 @@ export class PrehistoricPlanetaryGame {
 
         u.fear = Math.max(0, (u.fear || 0) - 6 * dt);
         const terr = getEarthTerrainAt(u.x, u.y);
-        if (terr.isMountain) return 0.78;
-        if (terr.type === 'iceTundra') return 1.08;
-        return 1.0;
+        const slope = getTerrainSlopeAt(u.x, u.y);
+        let speedMult = 1.0;
+        if (terr.isMountain) speedMult *= 0.82;
+        if (terr.type === 'iceTundra') speedMult *= 1.08;
+        // Continuous uphill slowdown / downhill acceleration along velocity direction
+        const vMag = Math.hypot(u.vx || 0, u.vy || 0);
+        if (vMag > 1 && slope.steepness > 0.01) {
+            const climbDot = ((u.vx || 0) * slope.gx + (u.vy || 0) * slope.gy) / vMag;
+            speedMult *= Math.max(0.65, Math.min(1.28, 1.0 - climbDot * 1.4));
+        }
+        // Downhill slide force for knocked-back or tumbling units on steep mountains
+        if (slope.steepness > 0.06 && ((Math.hypot(u.kx || 0, u.ky || 0) > 25) || (u._knockdownTimer || 0) > 0)) {
+            u.kx = (u.kx || 0) - slope.gx * 210 * dt;
+            u.ky = (u.ky || 0) - slope.gy * 210 * dt;
+        }
+        return speedMult;
+    }
+
+    computeSteeredVelocity(u, targetX, targetY, spd) {
+        let destX = targetX;
+        let destY = targetY;
+        // 1. Bridge-seeking waypoint routing so non-swimmers cross the Sacred River via stone bridges
+        const cannotCrossWater = !u.skySoar && !u.canSwim && u.bender !== 'water' && u.bender !== 'avatar';
+        if (cannotCrossWater && Array.isArray(this.stoneBridges) && this.stoneBridges.length > 0) {
+            const uAbove = u.y < RIVER_Y - 52;
+            const uBelow = u.y > RIVER_Y + 52;
+            const tAbove = targetY < RIVER_Y - 52;
+            const tBelow = targetY > RIVER_Y + 52;
+            if ((uAbove && tBelow) || (uBelow && tAbove)) {
+                let bestBr = null;
+                let bestDist = 2600;
+                for (let i = 0; i < this.stoneBridges.length; i++) {
+                    const br = this.stoneBridges[i];
+                    const d = Math.abs(wrapDX(u.x, br.x));
+                    if (d < bestDist) {
+                        bestDist = d;
+                        bestBr = br;
+                    }
+                }
+                if (bestBr && Math.abs(wrapDX(u.x, bestBr.x)) > 40) {
+                    destX = bestBr.x;
+                    destY = uAbove ? RIVER_Y - 58 : RIVER_Y + 58;
+                }
+            }
+        }
+
+        const dx = wrapDX(u.x, destX);
+        const dy = destY - u.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= 0.01) return { vx: 0, vy: 0, dist: 0 };
+        let dirX = dx / dist;
+        let dirY = dy / dist;
+
+        // 2. Local context steering around solid buildings so units glide smoothly around fortresses
+        if (!u.skySoar && this.spatialGrid) {
+            const nearby = this.spatialGrid.query(u.x, u.y, 95);
+            const uRad = u.radius || (u.isBoss ? 22 : 10);
+            let steerX = 0;
+            let steerY = 0;
+            for (let i = 0; i < nearby.length; i++) {
+                const other = nearby[i];
+                if (!other || !other._isBuilding || other._collapsed) continue;
+                const toBx = wrapDX(u.x, other.x);
+                const toBy = other.y - u.y;
+                const d = Math.hypot(toBx, toBy);
+                const avoidR = (other.radius || 32) + uRad + 26;
+                if (d < avoidR && d > 0.01) {
+                    const fwdDot = (toBx / d) * dirX + (toBy / d) * dirY;
+                    if (fwdDot > 0.05) {
+                        const weight = ((avoidR - d) / avoidR) * fwdDot * 1.65;
+                        const cross = dirX * toBy - dirY * toBx;
+                        const side = cross >= 0 ? -1 : 1;
+                        // Tangential steer around the obstacle
+                        steerX += (-toBy / d) * side * weight;
+                        steerY += (toBx / d) * side * weight;
+                    }
+                }
+            }
+            if (steerX !== 0 || steerY !== 0) {
+                dirX += steerX;
+                dirY += steerY;
+                const sMag = Math.hypot(dirX, dirY) || 1;
+                dirX /= sMag;
+                dirY /= sMag;
+            }
+        }
+
+        return { vx: dirX * spd, vy: dirY * spd, dist };
     }
 
     canSafelyEnter(u, nextX, nextY) {
@@ -2115,21 +2256,23 @@ export class PrehistoricPlanetaryGame {
     }
 
     resolveUnitPhysics(u, dt, isEnemy = false) {
+        if ((u._hitStopTimer || 0) > 0) return;
         if (u.kx || u.ky) {
             u.x = wrapX(u.x + (u.kx || 0) * dt);
             u.y = Math.max(1320, Math.min(WORLD_H - 160, u.y + (u.ky || 0) * dt));
-            const damp = Math.max(0, 1 - dt * 8);
+            const damp = Math.exp(-7.5 * dt);
             u.kx = Math.abs((u.kx || 0) * damp) < 1 ? 0 : u.kx * damp;
             u.ky = Math.abs((u.ky || 0) * damp) < 1 ? 0 : u.ky * damp;
         }
 
-        const nearby = this.spatialGrid.query(u.x, u.y, 90);
+        const uRad = u.radius || (u.isBoss ? 22 : 10);
+        const nearby = this.spatialGrid.query(u.x, u.y, 96);
         for (let j = 0; j < nearby.length; j++) {
             const other = nearby[j];
             if (other === u) continue;
             if (other._isBuilding) {
-                if (u.skySoar) continue;
-                const bRadius = (other.radius || 32) * 0.72;
+                if (u.skySoar || (u.z || 0) > 22 || other._collapsed) continue;
+                const bRadius = (other.radius || 32) + uRad;
                 const dx = wrapDX(other.x, u.x);
                 const dy = u.y - other.y;
                 const d = Math.hypot(dx, dy);
@@ -2137,8 +2280,16 @@ export class PrehistoricPlanetaryGame {
                     if (d < 0.01) {
                         u.y = Math.max(1320, Math.min(WORLD_H - 160, u.y + bRadius));
                     } else {
-                        u.x = wrapX(other.x + (dx / d) * bRadius);
-                        u.y = Math.max(1320, Math.min(WORLD_H - 160, other.y + (dy / d) * bRadius));
+                        const nx = dx / d;
+                        const ny = dy / d;
+                        u.x = wrapX(other.x + nx * bRadius);
+                        u.y = Math.max(1320, Math.min(WORLD_H - 160, other.y + ny * bRadius));
+                        // Slide tangential velocity smoothly along building wall
+                        const vn = (u.vx || 0) * nx + (u.vy || 0) * ny;
+                        if (vn < 0) {
+                            u.vx = (u.vx || 0) - vn * nx;
+                            u.vy = (u.vy || 0) - vn * ny;
+                        }
                     }
                 }
             } else {
@@ -2366,18 +2517,21 @@ export class PrehistoricPlanetaryGame {
                 }
             }
 
-            // Movement & Speedster Afterimages + Terrain/Water Physics
+            // Movement & Speedster Afterimages + Terrain/Water Physics + Bridge/Obstacle Steering
             const terrainSpeedMult = this.applyTerrainPhysics(u, dt, false);
-            if (u.targetX !== null && u.targetY !== null) {
-                const dx = wrapDX(u.x, u.targetX);
-                const dy = u.targetY - u.y;
-                const dist = Math.hypot(dx, dy);
-                if (dist > 8) {
+            if ((u._hitStopTimer || 0) > 0) {
+                u._hitStopTimer = Math.max(0, u._hitStopTimer - dt);
+                u.vx = 0;
+                u.vy = 0;
+            } else if (u.targetX !== null && u.targetY !== null) {
+                const rawDist = wrappedDist(u.x, u.y, u.targetX, u.targetY);
+                if (rawDist > 8) {
                     const baseSpd = FIGHTING_STYLES[u.fightingStyle]?.speed || 110;
                     const mountMult = u.mountType ? 1.32 : 1.0;
                     const spd = baseSpd * (u.lightningSpeed ? 3.2 : 1.0) * (u.skySoar ? 1.25 : 1.0) * mountMult * terrainSpeedMult;
-                    u.vx = (dx / dist) * spd;
-                    u.vy = (dy / dist) * spd;
+                    const steered = this.computeSteeredVelocity(u, u.targetX, u.targetY, spd);
+                    u.vx = steered.vx;
+                    u.vy = steered.vy;
                     const nextX = wrapX(u.x + u.vx * dt);
                     const nextY = Math.max(1320, Math.min(WORLD_H - 160, u.y + u.vy * dt));
                     if (this.canSafelyEnter(u, nextX, nextY)) {
@@ -2468,10 +2622,21 @@ export class PrehistoricPlanetaryGame {
                     const dy = nearest.y - e.y;
                     e.facing = dx >= 0 ? 1 : -1;
                     const eRange = e.fightingStyle === 'archery' ? 230 : (e.bender ? 105 : 34);
-                    if (bestD > eRange) {
+                    if ((e._hitStopTimer || 0) > 0) {
+                        e._hitStopTimer = Math.max(0, e._hitStopTimer - dt);
+                        e.vx = 0;
+                        e.vy = 0;
+                    } else if (bestD > eRange) {
                         const spd = ((e.hasOneRing ? 145 : (e.speed || 85))) * enemyTimeScale * eTerrMult;
-                        e.x = wrapX(e.x + (dx / bestD) * spd * dt);
-                        e.y = Math.max(1320, Math.min(WORLD_H - 160, e.y + (dy / bestD) * spd * dt));
+                        const steered = this.computeSteeredVelocity(e, nearest.x, nearest.y, spd);
+                        e.vx = steered.vx;
+                        e.vy = steered.vy;
+                        const nextX = wrapX(e.x + e.vx * dt);
+                        const nextY = Math.max(1320, Math.min(WORLD_H - 160, e.y + e.vy * dt));
+                        if (this.canSafelyEnter(e, nextX, nextY)) {
+                            e.x = nextX;
+                            e.y = nextY;
+                        }
                     } else if ((e.attackCooldown || 0) <= 0) {
                         e.attackCooldown = e.hasOneRing ? 0.65 : (e.fightingStyle === 'archery' ? 1.4 : 1.1);
                         const edmg = e.attack || 12;
@@ -2721,42 +2886,99 @@ export class PrehistoricPlanetaryGame {
             }
         }
 
-        // Update Parabolic Arrows & Projectiles
+        // Update True 3D Ballistic Arrows & Projectiles (Gravity + Wind + Swept Collision)
         for (let i = this.projectiles.length - 1; i >= 0; i--) {
             const p = this.projectiles[i];
             const prevX = p.x;
-            const prevY = p.y - p.z;
-            p.progress += p.speed * dt;
-            const t = Math.min(1, p.progress);
-            p.x = wrapX(p.startX + wrapDX(p.startX, p.targetX) * t);
-            p.y = p.startY + (p.targetY - p.startY) * t;
-            p.z = 4 * p.arcHeight * t * (1 - t) + (1 - t) * 16;
+            const prevY = p.y;
+            const prevScreenY = p.y - p.z;
+
+            if (typeof p.vx === 'number' && typeof p.vz === 'number') {
+                const g = p.gravity || 360;
+                p.age = (p.age || 0) + dt;
+                // Crosswind acceleration
+                p.vx += (this.windVx || 0) * 0.45 * dt;
+                p.vy += (this.windVy || 0) * 0.45 * dt;
+                p.vz -= g * dt;
+                p.x = wrapX(p.x + p.vx * dt);
+                p.y = Math.max(1220, Math.min(WORLD_H - 120, p.y + p.vy * dt));
+                p.z = p.z + p.vz * dt;
+                p.progress = Math.min(1, p.progress + (p.speed || 1) * dt);
+            } else {
+                p.progress += p.speed * dt;
+                const t = Math.min(1, p.progress);
+                p.x = wrapX(p.startX + wrapDX(p.startX, p.targetX) * t);
+                p.y = p.startY + (p.targetY - p.startY) * t;
+                p.z = 4 * p.arcHeight * t * (1 - t) + (1 - t) * 16;
+            }
+
             const screenY = p.y - p.z;
-            p.angle = Math.atan2(screenY - prevY, wrapDX(prevX, p.x));
+            p.angle = Math.atan2(screenY - prevScreenY, wrapDX(prevX, p.x));
             p.trail.push({ x: p.x, y: p.y, z: p.z });
             if (p.trail.length > 14) p.trail.shift();
 
-            if (p.progress >= 1) {
-                const isSplash = p.kind === 'phoenix';
-                const hitRadius = isSplash ? 95 : 42;
-                if (isSplash) {
-                    this.parryRings.push({ x: p.targetX, y: p.targetY, radius: 10, maxRadius: 95, color: '#fb923c', life: 0.35 });
-                    for (let j = 0; j < this.enemies.length; j++) {
-                        const e = this.enemies[j];
-                        if (e.hp > 0 && wrappedDist(p.targetX, p.targetY, e.x, e.y) <= hitRadius) {
-                            e.hp -= p.damage;
-                            e.hitFlash = 0.18;
-                            this.applyKnockback(e, p.targetX, p.targetY, 170);
+            // Swept mid-flight collision against solid structures & units via SpatialGrid
+            let impacted = false;
+            let hitUnit = null;
+            if (this.spatialGrid && (p.age || 0) > 0.08 && p.z <= 44) {
+                const segMidX = wrapX(prevX + wrapDX(prevX, p.x) * 0.5);
+                const segMidY = (prevY + p.y) * 0.5;
+                const nearby = this.spatialGrid.query(segMidX, segMidY, 56);
+                for (let j = 0; j < nearby.length; j++) {
+                    const obj = nearby[j];
+                    if (!obj || obj.id === p.shooterId) continue;
+                    if (obj._isBuilding && !obj._collapsed && p.z < 36) {
+                        const bRad = (obj.radius || 32) * 0.85;
+                        if (wrappedDist(p.x, p.y, obj.x, obj.y) < bRad) {
+                            // Damage enemy/rival building on direct hit
+                            if ((p.owner === 'player' && obj.owner !== 'player') || (p.owner === 'enemy' && obj.owner === 'player')) {
+                                obj.hp = Math.max(0, (obj.hp || 500) - p.damage * 0.65);
+                                obj._hitShake = 0.25;
+                            }
+                            impacted = true;
+                            break;
+                        }
+                    } else if (!obj._isBuilding && obj.hp > 0 && p.z < 30) {
+                        const isFoe = p.owner === 'enemy'
+                            ? this.villagers.includes(obj)
+                            : this.enemies.includes(obj);
+                        if (isFoe && wrappedDist(p.x, p.y, obj.x, obj.y) < (obj.isBoss ? 28 : 18)) {
+                            hitUnit = obj;
+                            impacted = true;
+                            break;
                         }
                     }
-                } else if (p.targetEntity && p.targetEntity.hp > 0 && wrappedDist(p.targetX, p.targetY, p.targetEntity.x, p.targetEntity.y) <= hitRadius) {
-                    p.targetEntity.hp -= p.damage;
-                    p.targetEntity.hitFlash = 0.18;
-                    this.applyKnockback(p.targetEntity, p.startX, p.startY, 95);
+                }
+            }
+
+            const hitGround = p.z <= 0 || (p.age && p.age >= (p.maxFlightTime || 3.5)) || (typeof p.vx !== 'number' && p.progress >= 1);
+            if (impacted || hitGround) {
+                const impactX = p.x;
+                const impactY = p.y;
+                const isSplash = p.kind === 'phoenix' || p.arrowKind === 'phoenix';
+                const hitRadius = isSplash ? 95 : 42;
+                if (isSplash) {
+                    this.parryRings.push({ x: impactX, y: impactY, radius: 10, maxRadius: 95, color: '#fb923c', life: 0.35 });
+                    const victims = p.owner === 'enemy' ? this.villagers : this.enemies;
+                    for (let j = 0; j < victims.length; j++) {
+                        const e = victims[j];
+                        if (e.hp > 0 && !e.invincible && wrappedDist(impactX, impactY, e.x, e.y) <= hitRadius) {
+                            e.hp -= p.damage;
+                            e.hitFlash = 0.18;
+                            this.applyKnockback(e, impactX, impactY, 170);
+                        }
+                    }
+                } else {
+                    const victim = hitUnit || (p.targetEntity && p.targetEntity.hp > 0 && wrappedDist(impactX, impactY, p.targetEntity.x, p.targetEntity.y) <= hitRadius ? p.targetEntity : null);
+                    if (victim && !victim.invincible) {
+                        victim.hp -= p.damage;
+                        victim.hitFlash = 0.18;
+                        this.applyKnockback(victim, p.startX, p.startY, 95);
+                    }
                 }
                 this.embeddedArrows.push({
-                    x: p.targetX,
-                    y: p.targetY,
+                    x: impactX,
+                    y: impactY,
                     angle: p.angle,
                     life: 5.5
                 });
@@ -2781,7 +3003,42 @@ export class PrehistoricPlanetaryGame {
             }
         }
 
-        // Decay VFX Lists
+        // Update Bouncing Death Tumble Bodies
+        for (let i = this.dyingUnits.length - 1; i >= 0; i--) {
+            const d = this.dyingUnits[i];
+            d.life -= dt;
+            if (d.life <= 0) {
+                this.dyingUnits.splice(i, 1);
+                continue;
+            }
+            if (d.z > 0 || Math.abs(d.vz) > 1 || Math.hypot(d.vx, d.vy) > 2) {
+                d.x = wrapX(d.x + d.vx * dt);
+                d.y = Math.max(1320, Math.min(WORLD_H - 160, d.y + d.vy * dt));
+                d.vz -= 460 * dt;
+                d.z += d.vz * dt;
+                d.rot += d.vRot * dt;
+                if (d.z <= 0) {
+                    d.z = 0;
+                    if (Math.abs(d.vz) > 45) {
+                        d.vz = Math.abs(d.vz) * 0.34;
+                        d.vx *= 0.55;
+                        d.vy *= 0.55;
+                        d.vRot *= 0.45;
+                    } else {
+                        d.vz = 0;
+                        d.vx *= Math.exp(-9 * dt);
+                        d.vy *= Math.exp(-9 * dt);
+                        d.vRot *= Math.exp(-10 * dt);
+                        // Settle onto side on ground
+                        const restAngle = (d.facing >= 0 ? 1 : -1) * Math.PI * 0.48;
+                        d.rot += (restAngle - d.rot) * Math.min(1, dt * 8);
+                    }
+                }
+            }
+        }
+
+        // Decay VFX Lists & Singularities
+        this.blackHoles = this.blackHoles.filter(bh => (bh.life -= dt) > 0);
         this.embeddedArrows = this.embeddedArrows.filter(a => (a.life -= dt) > 0);
         this.slashRibbons = this.slashRibbons.filter(s => (s.life -= dt) > 0);
         this.afterimages = this.afterimages.filter(a => (a.life -= dt) > 0);
