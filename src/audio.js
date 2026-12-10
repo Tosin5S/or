@@ -7,12 +7,15 @@ export class TribalAudioEngine {
             const AC = window.AudioContext || window.webkitAudioContext;
             if (AC) this.ctx = new AC();
         }
-        if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+        if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+        }
     }
     play(kind) {
         try {
+            if (kind !== 'ring' && kind !== 'bow' && kind !== 'sword' && kind !== 'horn' && kind !== 'kalimba') return;
             this._init();
-            if (!this.ctx) return;
+            if (!this.ctx || this.ctx.state !== 'running') return;
             const now = this.ctx.currentTime;
             const osc = this.ctx.createOscillator();
             const gain = this.ctx.createGain();

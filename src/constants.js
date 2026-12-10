@@ -117,15 +117,22 @@ export class SpatialGrid {
         bucket.push(entity);
     }
     query(x, y, radius) {
-        const rCells = Math.ceil(radius / this.cellSize);
-        const cx0 = Math.floor(wrapX(x) / this.cellSize);
-        const cy0 = Math.floor(y / this.cellSize);
+        const r = Math.max(0, radius || 0);
         const maxCols = Math.ceil(WORLD_W / this.cellSize);
+        const minRow = Math.floor((y - r) / this.cellSize);
+        const maxRow = Math.floor((y + r) / this.cellSize);
+        let startCol = 0;
+        let colCount = maxCols;
+        if (r * 2 < WORLD_W) {
+            startCol = Math.floor(wrapX(x - r) / this.cellSize);
+            const endCol = Math.floor(wrapX(x + r) / this.cellSize);
+            colCount = ((endCol - startCol) % maxCols + maxCols) % maxCols + 1;
+        }
         const results = [];
-        for (let dx = -rCells; dx <= rCells; dx++) {
-            const cx = ((cx0 + dx) % maxCols + maxCols) % maxCols;
-            for (let dy = -rCells; dy <= rCells; dy++) {
-                const bucket = this.cells.get(`${cx},${cy0 + dy}`);
+        for (let step = 0; step < colCount; step++) {
+            const cx = (startCol + step) % maxCols;
+            for (let cy = minRow; cy <= maxRow; cy++) {
+                const bucket = this.cells.get(`${cx},${cy}`);
                 if (bucket) {
                     for (let i = 0; i < bucket.length; i++) {
                         results.push(bucket[i]);
@@ -175,10 +182,10 @@ export function getEarthTerrainAt(x, y) {
     const wx = wrapX(x);
     const lat = Math.abs((y / WORLD_H) - 0.5) * 2; // 0 = equator, 1 = poles
 
-    // Multi-octave elevation for 71% Ocean / 29% Land
+    // Multi-octave elevation for 71% Ocean / 29% Land (scales evenly divide WORLD_W = 576000 for seamless wrap)
     let elev = smoothNoise2D(wx, y, 16000, 11) * 0.62
         + smoothNoise2D(wx, y, 4800, 47) * 0.28
-        + smoothNoise2D(wx, y, 1400, 91) * 0.10;
+        + smoothNoise2D(wx, y, 1500, 91) * 0.10;
 
     // Guarantee dry land around the Cradle of Aethelgard & continental capital bands
     const contOffset = wx % 96000;
@@ -200,7 +207,7 @@ export function getEarthTerrainAt(x, y) {
     }
 
     const moisture = smoothNoise2D(wx, y, 12000, 173) * 0.7 + smoothNoise2D(wx, y, 3200, 211) * 0.3;
-    const ridge = smoothNoise2D(wx, y, 5600, 307) * 0.65 + smoothNoise2D(wx, y, 1800, 409) * 0.35;
+    const ridge = smoothNoise2D(wx, y, 6000, 307) * 0.65 + smoothNoise2D(wx, y, 1800, 409) * 0.35;
     // ~24% of land is mountainous (ridge > 0.665 or high elev > 0.78)
     const isMountain = ridge > 0.665 || elev > 0.78;
     const terrainElev = isMountain ? Math.round(18 + (ridge - 0.5) * 48) : 0;
