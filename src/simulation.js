@@ -264,6 +264,8 @@ export class PrehistoricPlanetaryGame {
             thoughtBubble: isT101s ? '💍 One Ring Eternal!' : `${prof.icon} Ready!`,
             thoughtTimer: 3.5,
             hunger: Math.random() * 35,
+            energy: isT101s ? 100 : 82,
+            o2Breath: 100,
             socialNeed: Math.random() * 40,
             joy: isT101s ? 100 : Math.floor(68 + Math.random() * 28),
             anger: isT101s ? 0 : Math.floor(Math.random() * 18),
@@ -578,15 +580,18 @@ export class PrehistoricPlanetaryGame {
         let changed = 0;
         const targets = this.selectedIds.length > 0
             ? this.villagers.filter(v => this.selectedIds.includes(v.id))
-            : [this.getSelectedUnit()].filter(Boolean);
+            : [];
+        const resolvedTargets = targets.length > 0 ? targets : [this.getSelectedUnit()].filter(Boolean);
         let nextMount = 'mammoth';
-        targets.forEach((u, idx) => {
+        resolvedTargets.forEach((u, idx) => {
             if (idx === 0) {
                 const curIdx = mounts.indexOf(u.mountType || null);
                 nextMount = mounts[(curIdx + 1) % mounts.length];
             }
+            const wasDrake = u.mountType === 'drake';
             u.mountType = nextMount;
             if (nextMount === 'drake') u.skySoar = true;
+            else if (wasDrake && !u.hasOneRing && !u.isWraith) u.skySoar = false;
             changed++;
         });
         const labelName = labels[mounts.indexOf(nextMount)];
@@ -846,6 +851,7 @@ export class PrehistoricPlanetaryGame {
         this.parryRings.push({ x: hero.x, y: hero.y, radius: 12, maxRadius: 280, color: '#f43f5e', life: 0.75 });
         let captured = 0;
         this.enemies.forEach(e => {
+            if (e.controlledByRing) return;
             if (wrappedDist(hero.x, hero.y, e.x, e.y) < 340) {
                 if (this.ringControlSpareMode && !e.isBoss) {
                     e.controlledByRing = true;
@@ -870,6 +876,7 @@ export class PrehistoricPlanetaryGame {
             this.showBanner('👑', 'Use t101s Bloodbending or "🩸 Dominion" on enemy raiders first to capture puppets!');
             return;
         }
+        const recruitedIds = new Set();
         puppets.forEach(p => {
             if (this.villagers.length < this.maxBrowserAgents) {
                 const v = this.createVillager(p.x, p.y, `Recruited ${p.name}`, false);
@@ -878,13 +885,16 @@ export class PrehistoricPlanetaryGame {
                 v.thoughtBubble = '👑 Loyal to t101s!';
                 v.thoughtTimer = 4.0;
                 this.villagers.push(v);
+                recruitedIds.add(p.id);
             }
         });
-        this.enemies = this.enemies.filter(e => !e.controlledByRing);
+        this.enemies = this.enemies.filter(e => !recruitedIds.has(e.id));
         this.sfx.play('horn');
         this.updateHUD();
         this.updateInspector();
-        this.showBanner('🤝', `Permanently recruited ${puppets.length} Blood-Controlled Warriors as tax-paying Citizens!`);
+        this.showBanner('🤝', recruitedIds.size > 0
+            ? `Permanently recruited ${recruitedIds.size} Blood-Controlled Warriors as tax-paying Citizens!`
+            : `Citizen Cap (${this.maxBrowserAgents}) reached — could not recruit puppets right now.`);
     }
 
     triggerMeteorDrop() {
@@ -959,6 +969,7 @@ export class PrehistoricPlanetaryGame {
             shooterId: shooter.id || null,
             startX: shooter.x,
             startY: shooter.y,
+            startElev,
             x: shooter.x,
             y: shooter.y,
             z: z0,
@@ -1179,14 +1190,16 @@ export class PrehistoricPlanetaryGame {
                 this.showBanner(bp.icon, `Started Blueprint ${bp.name} (${comps.join(' + ')})!`);
             }
         } else if (bp.category === 'tool') {
+            const selected = this.selectedIds.length > 0 ? this.villagers.filter(v => this.selectedIds.includes(v.id)) : [];
             const targets = builderUnit
                 ? [builderUnit]
-                : (this.selectedIds.length > 0 ? this.villagers.filter(v => this.selectedIds.includes(v.id)) : [u].filter(Boolean));
+                : (selected.length > 0 ? selected : [u].filter(Boolean));
             const atkBonus = 12 + (hasMetal ? 14 : 0) + (hasCrystal ? 12 : 0) + (hasGears ? 8 : 0);
             targets.forEach(unit => {
                 unit.customTool = { name: bp.name, icon: bp.icon, color: bp.color, components: comps };
-                unit.personalGearLevel = (unit.personalGearLevel || 1) + 1;
-                unit.atk = (unit.atk || 20) + atkBonus;
+                unit.gearLevel = (unit.gearLevel || unit.personalGearLevel || 1) + 1;
+                unit.personalGearLevel = unit.gearLevel;
+                unit.attack = (unit.attack || 20) + atkBonus;
                 unit.thoughtBubble = `${bp.icon} Crafted ${bp.name}!`;
                 unit.thoughtTimer = 3.5;
                 this.spawnFloatText(unit.x, unit.y - 34, `${bp.icon} ${bp.name}`, bp.color);
@@ -1197,13 +1210,14 @@ export class PrehistoricPlanetaryGame {
                 this.showBanner(bp.icon, `Crafted Blueprint Tool "${bp.name}" (+${atkBonus} ATK) for ${targets.length} human(s)!`);
             }
         } else if (bp.category === 'magic') {
+            const selected = this.selectedIds.length > 0 ? this.villagers.filter(v => this.selectedIds.includes(v.id)) : [];
             const targets = builderUnit
                 ? [builderUnit]
-                : (this.selectedIds.length > 0 ? this.villagers.filter(v => this.selectedIds.includes(v.id)) : [u].filter(Boolean));
+                : (selected.length > 0 ? selected : [u].filter(Boolean));
             const magicDmg = 100 + (hasCrystal ? 80 : 0) + (hasGold ? 45 : 0);
             targets.forEach(unit => {
                 unit.customMagic = { name: bp.name, icon: bp.icon, color: bp.color, components: comps };
-                unit.bender = unit.bender || 'energy';
+                unit.bender = unit.bender || 'avatar';
                 unit.thoughtBubble = `${bp.icon} ${bp.name}!`;
                 unit.thoughtTimer = 3.6;
             });
@@ -1512,6 +1526,10 @@ export class PrehistoricPlanetaryGame {
             copy.targetEntityId = u.targetEntity ? u.targetEntity.id : null;
             delete copy.targetEntity;
             delete copy._deadHandled;
+            delete copy._trialTarget;
+            delete copy._attackBuildingTarget;
+            delete copy._targetNodeRef;
+            delete copy._cloakNodes;
             return copy;
         };
         const cleanBuilding = (b) => {
@@ -1567,10 +1585,16 @@ export class PrehistoricPlanetaryGame {
     }
 
     applyWorldState(data) {
-        if (!data || typeof data !== 'object') return;
-        if (data.resources) this.resources = data.resources;
-        if (typeof data.ageLevel === 'number') this.ageLevel = data.ageLevel;
-        if (typeof data.taxRate === 'number') this.taxRate = data.taxRate;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+        const hasKnownField = Boolean(data.resources || typeof data.ageLevel === 'number' || typeof data.version === 'number' || Array.isArray(data.villagers));
+        if (!hasKnownField) return false;
+        if (data.resources && typeof data.resources === 'object') this.resources = data.resources;
+        if (typeof data.ageLevel === 'number' && Number.isFinite(data.ageLevel)) {
+            this.ageLevel = Math.max(0, Math.min(AGE_EPOCHS.length - 1, Math.floor(data.ageLevel)));
+        }
+        if (typeof data.taxRate === 'number' && Number.isFinite(data.taxRate)) {
+            this.taxRate = Math.max(0, Math.min(0.5, data.taxRate));
+        }
         if (typeof data.totalTaxesCollected === 'number') this.totalTaxesCollected = data.totalTaxesCollected;
         if (typeof data.empirePopBillions === 'number') this.empirePopBillions = data.empirePopBillions;
 
@@ -1581,16 +1605,32 @@ export class PrehistoricPlanetaryGame {
             if (typeof data.housedRelics === 'number') this.housedRelics = data.housedRelics;
             if (typeof data.totalTribesFounded === 'number') this.totalTribesFounded = data.totalTribesFounded;
             if (typeof data.totalTribeMigrations === 'number') this.totalTribeMigrations = data.totalTribeMigrations;
-            if (data.oneRing) this.oneRing = data.oneRing;
-            if (data.chronicles) this.chronicles = data.chronicles;
-            if (data.researchedTechs) this.researchedTechs = data.researchedTechs;
-            if (data.heroArtifacts) this.heroArtifacts = data.heroArtifacts;
+            if (data.oneRing && typeof data.oneRing === 'object') {
+                this.oneRing = {
+                    bearerId: data.oneRing.bearerId ?? null,
+                    x: Number.isFinite(data.oneRing.x) ? data.oneRing.x : 820,
+                    y: Number.isFinite(data.oneRing.y) ? data.oneRing.y : 2310,
+                    dropped: Boolean(data.oneRing.dropped),
+                    history: Array.isArray(data.oneRing.history) ? data.oneRing.history : []
+                };
+            }
+            if (data.chronicles && typeof data.chronicles === 'object') {
+                this.chronicles = {
+                    ring: Array.isArray(data.chronicles.ring) ? data.chronicles.ring : [],
+                    heroes: Array.isArray(data.chronicles.heroes) ? data.chronicles.heroes : [],
+                    empires: Array.isArray(data.chronicles.empires) ? data.chronicles.empires : []
+                };
+            }
+            if (data.researchedTechs && typeof data.researchedTechs === 'object') this.researchedTechs = data.researchedTechs;
+            if (data.heroArtifacts && typeof data.heroArtifacts === 'object') this.heroArtifacts = data.heroArtifacts;
             if (Array.isArray(data.blueprints)) this.blueprints = data.blueprints;
-            if (data.cam) {
+            if (data.cam && typeof data.cam === 'object') {
                 Object.assign(this.cam, data.cam);
             }
             if (Array.isArray(data.aiPlayers)) this.aiPlayers = data.aiPlayers;
-            if (Array.isArray(data.buildings)) this.buildings = data.buildings;
+            if (Array.isArray(data.buildings)) {
+                this.buildings = data.buildings.map(b => (b && typeof b === 'object' ? { ...b, _authorized: true } : b)).filter(Boolean);
+            }
             if (Array.isArray(data.villagers)) this.villagers = data.villagers;
             if (Array.isArray(data.enemies)) {
                 this.enemies = data.enemies;
@@ -1610,10 +1650,22 @@ export class PrehistoricPlanetaryGame {
             }
             this.projectiles = [];
             this.fallingMeteors = [];
+            this.dyingUnits = [];
+            this.blackHoles = [];
+            this.embeddedArrows = [];
+            this.slashRibbons = [];
+            this.clashSparks = [];
+            this.afterimages = [];
+            this.parryRings = [];
+            this.floatTexts = [];
+            this.selectedBuildingId = null;
+            this.greatCometTimer = 0;
+            this.globalTimeSlowTimer = 0;
             this.spatialGrid.clear();
             const bearer = this.getRingBearer();
             if (bearer && this.villagers.includes(bearer)) this.selectedIds = [bearer.id];
             else if (this.villagers[0]) this.selectedIds = [this.villagers[0].id];
+            else this.selectedIds = [];
         }
 
         const lbl = document.getElementById('taxRateBtnLabel');
@@ -1622,6 +1674,7 @@ export class PrehistoricPlanetaryGame {
         this.updateInspector();
         this.renderEconomyPanel();
         if (this.renderChronicleBook) this.renderChronicleBook();
+        return true;
     }
 
     saveEmpireState(silent = false) {
@@ -1673,7 +1726,10 @@ export class PrehistoricPlanetaryGame {
         reader.onload = (ev) => {
             try {
                 const data = JSON.parse(ev.target.result);
-                this.applyWorldState(data);
+                if (!this.applyWorldState(data)) {
+                    this.showBanner('⚠️', 'Invalid save file format!');
+                    return;
+                }
                 this.showBanner('⬆️', `Imported World Save (Year ${this.worldYear})!`);
             } catch (err) {
                 this.showBanner('⚠️', 'Invalid save file!');
@@ -1917,6 +1973,7 @@ export class PrehistoricPlanetaryGame {
         if (u.hasOneRing && this.ringControlSpareMode && !target.isBoss && target.hp - dmg <= 35) {
             target.controlledByRing = true;
             target.hp = target.maxHp;
+            u.targetEntity = null;
             this.spawnFloatText(target.x, target.y - 34, '👑 BLOOD-CONTROLLED PUPPET!', '#fde047');
             this.sfx.play('ring');
             this.updateInspector();
@@ -2083,7 +2140,8 @@ export class PrehistoricPlanetaryGame {
                 maxLife: 5.0
             });
         }
-        if (u.hasOneRing) {
+        const hadOneRing = Boolean(u.hasOneRing);
+        if (hadOneRing) {
             this.removeOneRing(cause, true);
             this.parryRings.push({ x: u.x, y: u.y, radius: 14, maxRadius: 130, color: '#facc15', life: 0.7 });
             this.showBanner('💀', `${u.name} fell (${cause}) — the One Ring lies unclaimed on the ground!`);
@@ -2092,7 +2150,7 @@ export class PrehistoricPlanetaryGame {
         if (u.isT101s) {
             this.addChronicle('heroes', `Fall of Hero t101s`, `After ${ageStr}, Sovereign t101s died (${cause}) with ${u.kills || 0} victories. Thus the true story of the Ring-Wars begins!`);
             this.showBanner('💀', `HERO FALLEN: t101s died (${cause})! The One Ring is up for grabs — a new legend begins!`);
-        } else if (u.hasOneRing || (u.kills || 0) >= 3 || u.isBoss) {
+        } else if (hadOneRing || (u.kills || 0) >= 3 || u.isBoss) {
             this.addChronicle('heroes', `Death of ${u.name}`, `${u.name} (${isEnemy ? 'Foe' : (u.tribeName || 'Aethelgard')}) perished at age ${ageStr} (${cause}) with ${u.kills || 0} kills.`);
         }
         if (!isEnemy && u.tribeId && u.tribeId !== 'player') {
@@ -2180,9 +2238,12 @@ export class PrehistoricPlanetaryGame {
             const uBelow = u.y > RIVER_Y + 52;
             const tAbove = targetY < RIVER_Y - 52;
             const tBelow = targetY > RIVER_Y + 52;
-            if ((uAbove && tBelow) || (uBelow && tAbove)) {
+            const uOnBridgeBand = !uAbove && !uBelow;
+            const needCrossSouth = (uAbove || uOnBridgeBand) && tBelow;
+            const needCrossNorth = (uBelow || uOnBridgeBand) && tAbove;
+            if (needCrossSouth || needCrossNorth) {
                 let bestBr = null;
-                let bestDist = 2600;
+                let bestDist = 4500;
                 for (let i = 0; i < this.stoneBridges.length; i++) {
                     const br = this.stoneBridges[i];
                     const d = Math.abs(wrapDX(u.x, br.x));
@@ -2191,9 +2252,15 @@ export class PrehistoricPlanetaryGame {
                         bestBr = br;
                     }
                 }
-                if (bestBr && Math.abs(wrapDX(u.x, bestBr.x)) > 40) {
-                    destX = bestBr.x;
-                    destY = uAbove ? RIVER_Y - 58 : RIVER_Y + 58;
+                if (bestBr) {
+                    const brDx = Math.abs(wrapDX(u.x, bestBr.x));
+                    if (brDx > 26 && !uOnBridgeBand) {
+                        destX = bestBr.x;
+                        destY = uAbove ? RIVER_Y - 62 : RIVER_Y + 62;
+                    } else {
+                        destX = bestBr.x;
+                        destY = needCrossSouth ? RIVER_Y + 64 : RIVER_Y - 64;
+                    }
                 }
             }
         }
@@ -2337,7 +2404,7 @@ export class PrehistoricPlanetaryGame {
         // Keep camera & globe interpolation responsive even while paused
         if (this.simSpeed === 0) {
             this.cam.zoom += (this.cam.targetZoom - this.cam.zoom) * Math.min(1, dt * 10);
-            this.cam.x = wrapX(this.cam.x + wrappedDeltaX(this.cam.x, this.cam.targetX) * Math.min(1, dt * 10));
+            this.cam.x = wrapX(this.cam.x + wrapDX(this.cam.x, this.cam.targetX) * Math.min(1, dt * 10));
             this.cam.y += (this.cam.targetY - this.cam.y) * Math.min(1, dt * 10);
             return;
         }
@@ -2449,11 +2516,17 @@ export class PrehistoricPlanetaryGame {
             if (u.isShadowClone) {
                 u.cloneLife -= dt;
                 if (u.cloneLife <= 0) {
+                    if (u.hasOneRing) this.removeOneRing('Shadow Clone dissipated', true);
+                    if (Array.isArray(this.selectedIds)) {
+                        const sIdx = this.selectedIds.indexOf(u.id);
+                        if (sIdx !== -1) this.selectedIds.splice(sIdx, 1);
+                    }
                     this.villagers.splice(i, 1);
                     continue;
                 }
             }
 
+            if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt);
             if (u.directOrderTimer > 0) u.directOrderTimer = Math.max(0, u.directOrderTimer - dt);
             if (u.thoughtTimer > 0) u.thoughtTimer = Math.max(0, u.thoughtTimer - dt);
             if (u.attackCooldown > 0) u.attackCooldown = Math.max(0, u.attackCooldown - dt);
@@ -2470,7 +2543,12 @@ export class PrehistoricPlanetaryGame {
             }
             if ((u.hp <= 0 && !u.invincible) || (!u.invincible && u.age >= (u.maxAge || 90))) {
                 const cause = u.hp <= 0 ? 'Fell in battle' : 'Passed away peacefully of old age';
+                u.hp = 0;
                 this.handleUnitDeath(u, cause, null, false);
+                if (Array.isArray(this.selectedIds)) {
+                    const sIdx = this.selectedIds.indexOf(u.id);
+                    if (sIdx !== -1) this.selectedIds.splice(sIdx, 1);
+                }
                 this.villagers.splice(i, 1);
                 continue;
             }
@@ -2505,7 +2583,7 @@ export class PrehistoricPlanetaryGame {
             }
 
             // Combat Engagement
-            if (u.targetEntity && u.targetEntity.hp <= 0) u.targetEntity = null;
+            if (u.targetEntity && (u.targetEntity.hp <= 0 || u.targetEntity.controlledByRing)) u.targetEntity = null;
             if (u.targetEntity) {
                 const styleSpec = FIGHTING_STYLES[u.fightingStyle] || FIGHTING_STYLES.berserker;
                 const d = wrappedDist(u.x, u.y, u.targetEntity.x, u.targetEntity.y);
@@ -2549,13 +2627,20 @@ export class PrehistoricPlanetaryGame {
                             });
                         }
                     } else {
+                        u.vx = 0;
+                        u.vy = 0;
                         u.targetX = null;
                         u.targetY = null;
                     }
                 } else {
+                    u.vx = 0;
+                    u.vy = 0;
                     u.targetX = null;
                     u.targetY = null;
                 }
+            } else {
+                u.vx = 0;
+                u.vy = 0;
             }
             this.resolveUnitPhysics(u, dt, false);
         }
@@ -2567,11 +2652,14 @@ export class PrehistoricPlanetaryGame {
             const e = this.enemies[i];
             e.age = (e.age ?? 24) + (dt * enemyTimeScale / 12) * (e.hasOneRing ? 0.25 : 1.0);
             if (e.hp <= 0 || e.age >= (e.maxAge || 85)) {
-                this.handleUnitDeath(e, e.hp <= 0 ? 'Slain in combat' : 'Died of old age', null, true);
+                const eCause = e.hp <= 0 ? 'Slain in combat' : 'Died of old age';
+                e.hp = 0;
+                this.handleUnitDeath(e, eCause, null, true);
                 this.enemies.splice(i, 1);
                 continue;
             }
             if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+            if ((e._hitStopTimer || 0) > 0) e._hitStopTimer = Math.max(0, e._hitStopTimer - dt);
             if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt * enemyTimeScale);
             const eTerrMult = this.applyTerrainPhysics(e, dt * enemyTimeScale, true);
             if (this.oneRing.dropped && !e.controlledByRing) {
@@ -2595,14 +2683,16 @@ export class PrehistoricPlanetaryGame {
             }
             if (!e.controlledByRing && this.villagers.length > 0) {
                 let nearest = null;
+                let nearestIsEnemy = false;
                 let bestD = 360;
                 const ringSeekRange = e.ringCrusader ? 999999 : 650;
-                if (friendlyRingBearer && wrappedDist(e.x, e.y, friendlyRingBearer.x, friendlyRingBearer.y) < ringSeekRange) {
+                if (friendlyRingBearer && friendlyRingBearer.hp > 0 && wrappedDist(e.x, e.y, friendlyRingBearer.x, friendlyRingBearer.y) < ringSeekRange) {
                     nearest = friendlyRingBearer;
                     bestD = wrappedDist(e.x, e.y, friendlyRingBearer.x, friendlyRingBearer.y);
                 } else {
                     for (let j = 0; j < this.villagers.length; j++) {
                         const v = this.villagers[j];
+                        if (v.hp <= 0) continue;
                         const d = wrappedDist(e.x, e.y, v.x, v.y);
                         if (d < bestD) { bestD = d; nearest = v; }
                     }
@@ -2610,9 +2700,9 @@ export class PrehistoricPlanetaryGame {
                     if (!nearest && e.aiOwnerId) {
                         for (let j = 0; j < this.enemies.length; j++) {
                             const other = this.enemies[j];
-                            if (other !== e && other.aiOwnerId && other.aiOwnerId !== e.aiOwnerId && !other.controlledByRing) {
+                            if (other !== e && other.hp > 0 && other.aiOwnerId && other.aiOwnerId !== e.aiOwnerId && !other.controlledByRing) {
                                 const d = wrappedDist(e.x, e.y, other.x, other.y);
-                                if (d < bestD) { bestD = d; nearest = other; }
+                                if (d < bestD) { bestD = d; nearest = other; nearestIsEnemy = true; }
                             }
                         }
                     }
@@ -2623,7 +2713,6 @@ export class PrehistoricPlanetaryGame {
                     e.facing = dx >= 0 ? 1 : -1;
                     const eRange = e.fightingStyle === 'archery' ? 230 : (e.bender ? 105 : 34);
                     if ((e._hitStopTimer || 0) > 0) {
-                        e._hitStopTimer = Math.max(0, e._hitStopTimer - dt);
                         e.vx = 0;
                         e.vy = 0;
                     } else if (bestD > eRange) {
@@ -2636,8 +2725,11 @@ export class PrehistoricPlanetaryGame {
                         if (this.canSafelyEnter(e, nextX, nextY)) {
                             e.x = nextX;
                             e.y = nextY;
+                            e.walkPhase = (e.walkPhase || 0) + dt * 9;
                         }
                     } else if ((e.attackCooldown || 0) <= 0) {
+                        e.vx = 0;
+                        e.vy = 0;
                         e.attackCooldown = e.hasOneRing ? 0.65 : (e.fightingStyle === 'archery' ? 1.4 : 1.1);
                         const edmg = e.attack || 12;
                         if (e.fightingStyle === 'archery') {
@@ -2652,7 +2744,7 @@ export class PrehistoricPlanetaryGame {
                                 nearest.hitFlash = 0.18;
                                 if (nearest.hp <= 0) {
                                     e.kills = (e.kills || 0) + 1;
-                                    this.handleUnitDeath(nearest, `Slain by ${e.name}`, e, false);
+                                    this.handleUnitDeath(nearest, `Slain by ${e.name}`, e, nearestIsEnemy);
                                 }
                             }
                             this.applyKnockback(nearest, e.x, e.y, e.isBoss || e.hasOneRing ? 220 : 120);
@@ -2672,7 +2764,7 @@ export class PrehistoricPlanetaryGame {
                     const target = this.enemies.find(e => !e.controlledByRing && wrappedDist(b.x, b.y, e.x, e.y) < 340);
                     if (target) {
                         b.shootTimer = 1.65;
-                        this.spawnParabolicArrow({ x: b.x, y: b.y - 24, attack: 22 }, target.x, target.y, 'broadhead', target);
+                        this.spawnParabolicArrow({ id: b.id, x: b.x, y: b.y - 24, attack: 22 }, target.x, target.y, 'broadhead', target);
                     }
                 }
             }
@@ -2920,28 +3012,30 @@ export class PrehistoricPlanetaryGame {
             // Swept mid-flight collision against solid structures & units via SpatialGrid
             let impacted = false;
             let hitUnit = null;
-            if (this.spatialGrid && (p.age || 0) > 0.08 && p.z <= 44) {
+            const localElev = this.getTerrainElevation(p.x, p.y);
+            const relGroundZ = p.z - Math.max(0, localElev - (p.startElev || 0));
+            if (this.spatialGrid && (p.age || 0) > 0.08 && relGroundZ <= 44) {
                 const segMidX = wrapX(prevX + wrapDX(prevX, p.x) * 0.5);
                 const segMidY = (prevY + p.y) * 0.5;
                 const nearby = this.spatialGrid.query(segMidX, segMidY, 56);
                 for (let j = 0; j < nearby.length; j++) {
                     const obj = nearby[j];
                     if (!obj || obj.id === p.shooterId) continue;
-                    if (obj._isBuilding && !obj._collapsed && p.z < 36) {
+                    if (obj._isBuilding && !obj._collapsed && relGroundZ < 36) {
                         const bRad = (obj.radius || 32) * 0.85;
                         if (wrappedDist(p.x, p.y, obj.x, obj.y) < bRad) {
                             // Damage enemy/rival building on direct hit
                             if ((p.owner === 'player' && obj.owner !== 'player') || (p.owner === 'enemy' && obj.owner === 'player')) {
-                                obj.hp = Math.max(0, (obj.hp || 500) - p.damage * 0.65);
+                                obj.hp = Math.max(0, (obj.hp ?? 500) - p.damage * 0.65);
                                 obj._hitShake = 0.25;
                             }
                             impacted = true;
                             break;
                         }
-                    } else if (!obj._isBuilding && obj.hp > 0 && p.z < 30) {
+                    } else if (!obj._isBuilding && obj.hp > 0 && relGroundZ < 30) {
                         const isFoe = p.owner === 'enemy'
                             ? this.villagers.includes(obj)
-                            : this.enemies.includes(obj);
+                            : (this.enemies.includes(obj) && !obj.controlledByRing);
                         if (isFoe && wrappedDist(p.x, p.y, obj.x, obj.y) < (obj.isBoss ? 28 : 18)) {
                             hitUnit = obj;
                             impacted = true;
@@ -2951,7 +3045,7 @@ export class PrehistoricPlanetaryGame {
                 }
             }
 
-            const hitGround = p.z <= 0 || (p.age && p.age >= (p.maxFlightTime || 3.5)) || (typeof p.vx !== 'number' && p.progress >= 1);
+            const hitGround = relGroundZ <= 0 || (p.age && p.age >= (p.maxFlightTime || 3.5)) || (typeof p.vx !== 'number' && p.progress >= 1);
             if (impacted || hitGround) {
                 const impactX = p.x;
                 const impactY = p.y;
@@ -2962,6 +3056,7 @@ export class PrehistoricPlanetaryGame {
                     const victims = p.owner === 'enemy' ? this.villagers : this.enemies;
                     for (let j = 0; j < victims.length; j++) {
                         const e = victims[j];
+                        if (p.owner !== 'enemy' && e.controlledByRing) continue;
                         if (e.hp > 0 && !e.invincible && wrappedDist(impactX, impactY, e.x, e.y) <= hitRadius) {
                             e.hp -= p.damage;
                             e.hitFlash = 0.18;
@@ -2969,7 +3064,7 @@ export class PrehistoricPlanetaryGame {
                         }
                     }
                 } else {
-                    const victim = hitUnit || (p.targetEntity && p.targetEntity.hp > 0 && wrappedDist(impactX, impactY, p.targetEntity.x, p.targetEntity.y) <= hitRadius ? p.targetEntity : null);
+                    const victim = hitUnit || (p.targetEntity && p.targetEntity.hp > 0 && !(p.owner !== 'enemy' && p.targetEntity.controlledByRing) && wrappedDist(impactX, impactY, p.targetEntity.x, p.targetEntity.y) <= hitRadius ? p.targetEntity : null);
                     if (victim && !victim.invincible) {
                         victim.hp -= p.damage;
                         victim.hitFlash = 0.18;
@@ -3049,8 +3144,10 @@ export class PrehistoricPlanetaryGame {
         });
         for (let i = this.clashSparks.length - 1; i >= 0; i--) {
             const s = this.clashSparks[i];
-            s.x += s.vx * dt;
-            s.y += s.vy * dt;
+            s.vx = Number.isFinite(s.vx) ? s.vx : 0;
+            s.vy = Number.isFinite(s.vy) ? s.vy : 0;
+            s.x = wrapX((Number.isFinite(s.x) ? s.x : 0) + s.vx * dt);
+            s.y = (Number.isFinite(s.y) ? s.y : 0) + s.vy * dt;
             s.vy += 220 * dt;
             if ((s.life -= dt) <= 0) this.clashSparks.splice(i, 1);
         }

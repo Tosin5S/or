@@ -117,15 +117,22 @@ export class SpatialGrid {
         bucket.push(entity);
     }
     query(x, y, radius) {
-        const rCells = Math.ceil(radius / this.cellSize);
-        const cx0 = Math.floor(wrapX(x) / this.cellSize);
-        const cy0 = Math.floor(y / this.cellSize);
+        const r = Math.max(0, radius || 0);
         const maxCols = Math.ceil(WORLD_W / this.cellSize);
+        const minRow = Math.floor((y - r) / this.cellSize);
+        const maxRow = Math.floor((y + r) / this.cellSize);
+        let startCol = 0;
+        let colCount = maxCols;
+        if (r * 2 < WORLD_W) {
+            startCol = Math.floor(wrapX(x - r) / this.cellSize);
+            const endCol = Math.floor(wrapX(x + r) / this.cellSize);
+            colCount = ((endCol - startCol) % maxCols + maxCols) % maxCols + 1;
+        }
         const results = [];
-        for (let dx = -rCells; dx <= rCells; dx++) {
-            const cx = ((cx0 + dx) % maxCols + maxCols) % maxCols;
-            for (let dy = -rCells; dy <= rCells; dy++) {
-                const bucket = this.cells.get(`${cx},${cy0 + dy}`);
+        for (let step = 0; step < colCount; step++) {
+            const cx = (startCol + step) % maxCols;
+            for (let cy = minRow; cy <= maxRow; cy++) {
+                const bucket = this.cells.get(`${cx},${cy}`);
                 if (bucket) {
                     for (let i = 0; i < bucket.length; i++) {
                         results.push(bucket[i]);

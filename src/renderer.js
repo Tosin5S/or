@@ -1,6 +1,6 @@
 import {
     WORLD_W, WORLD_H, RIVER_Y, CONTINENTS, AGE_EPOCHS,
-    wrapX, wrapDX, solve2BoneIK, hash2D, EARTH_SURFACE_STATS, getEarthTerrainAt
+    wrapDX, solve2BoneIK, hash2D, getEarthTerrainAt
 } from './constants.js';
 
 export const rendererMethods = {
@@ -80,9 +80,10 @@ export const rendererMethods = {
             // Earth Surface Terrain Grid: 71% Ocean / 29% Land (Forest 31%, Grassland 26%, Desert 19%, Agri/Urban 14%, Ice/Tundra 10%, Mountains ~24% overlap)
             const tCell = this.cam.zoom < 0.22 ? 1200 : (this.cam.zoom < 0.65 ? 520 : 240);
             const viewHalfH = (this.canvas.height * 0.65) / (this.cam.zoom * this.cam.tiltScale);
-            const tMinCol = Math.floor(Math.max(cont.xStart, this.cam.x - viewHalfW) / tCell);
-            const tMaxCol = Math.ceil(Math.min(cont.xEnd, this.cam.x + viewHalfW) / tCell);
-            const tMinRow = Math.floor(Math.max(1714, this.cam.y - viewHalfH) / tCell);
+            const camInContX = center - dx;
+            const tMinCol = Math.floor(Math.max(cont.xStart, camInContX - viewHalfW) / tCell);
+            const tMaxCol = Math.ceil(Math.min(cont.xEnd, camInContX + viewHalfW) / tCell);
+            const tMinRow = Math.max(Math.ceil(1714 / tCell), Math.floor((this.cam.y - viewHalfH) / tCell));
             const tMaxRow = Math.ceil(Math.min(WORLD_H - 120, this.cam.y + viewHalfH) / tCell);
             for (let tr = tMinRow; tr <= tMaxRow; tr++) {
                 for (let tc = tMinCol; tc <= tMaxCol; tc++) {
@@ -109,15 +110,14 @@ export const rendererMethods = {
             // Infinite-grid procedural biome ground details (constant O(visible screen) cost at any map size)
             if (this.cam.zoom >= 0.42) {
                 const detailColor = cont.biome === 'volcanic' ? 'rgba(249, 115, 22, 0.35)'
-                    : cont.biome === 'boreal' ? 'rgba(241, 245, 249, 0.35)'
+                    : (cont.biome === 'tundra' || cont.biome === 'boreal') ? 'rgba(241, 245, 249, 0.35)'
                     : cont.biome === 'savanna' ? 'rgba(250, 204, 21, 0.25)'
                     : cont.biome === 'coral' ? 'rgba(103, 232, 249, 0.28)'
                     : 'rgba(134, 239, 172, 0.25)';
                 ctx.fillStyle = detailColor;
                 const cell = 180;
-                const viewHalfH = (this.canvas.height * 0.65) / (this.cam.zoom * this.cam.tiltScale);
-                const minCol = Math.floor(Math.max(cont.xStart, this.cam.x - viewHalfW) / cell);
-                const maxCol = Math.ceil(Math.min(cont.xEnd, this.cam.x + viewHalfW) / cell);
+                const minCol = Math.floor(Math.max(cont.xStart, camInContX - viewHalfW) / cell);
+                const maxCol = Math.ceil(Math.min(cont.xEnd, camInContX + viewHalfW) / cell);
                 const minRow = Math.floor(Math.max(1750, this.cam.y - viewHalfH) / cell);
                 const maxRow = Math.ceil(Math.min(WORLD_H - 250, this.cam.y + viewHalfH) / cell);
                 for (let r = minRow; r <= maxRow; r++) {
@@ -608,9 +608,6 @@ export const rendererMethods = {
         }
     
         ctx.translate(0, -zOff);
-        if (u.childScale && u.childScale < 1.0) {
-            ctx.scale(u.childScale, u.childScale);
-        }
     
         // Articulated Prehistoric Mount (War-Mammoth, Sabre-Tooth Cat, or Sky-Drake)
         if (u.mountType) {
@@ -912,7 +909,7 @@ export const rendererMethods = {
             ctx.textAlign = 'center';
             const ageBadge = ` (${Math.floor(u.age ?? 20)}y)`;
             const walletBadge = !isEnemy ? ` • ${u.emotionIcon || '😄'} • 👛${Math.round(u.walletGold || 0)}🪙` : '';
-            const tribeTag = (!isEnemy && u.tribeId && u.tribeId !== 'player') ? ` [${u.tribeName.split(' ')[0]}]` : '';
+            const tribeTag = (!isEnemy && u.tribeId && u.tribeId !== 'player') ? ` [${(u.tribeName || 'Tribe').split(' ')[0]}]` : '';
             ctx.fillText(`${u.hasOneRing ? '💍 ' : (u.controlledByRing ? '👑 PUPPET ' : '')}${u.name}${ageBadge}${tribeTag}${walletBadge}`, 0, -39);
         }
     
@@ -920,12 +917,14 @@ export const rendererMethods = {
     },
 
     renderCombatAndArrowVFX(ctx, invTilt) {
+        const vfxViewHalfW = (this.canvas.width * 0.65) / Math.max(0.05, this.cam.zoom);
         const hero = (typeof this.getRingBearer === 'function' ? this.getRingBearer() : null) || this.villagers.find(v => v.isT101s);
         if (hero) {
+            const hx = wrapDX(this.cam.x, hero.x);
+            const hy = hero.y - this.cam.y - 34;
             this.enemies.filter(e => e.controlledByRing).forEach(p => {
-                const hx = wrapDX(this.cam.x, hero.x);
-                const hy = hero.y - this.cam.y - 34;
                 const px = wrapDX(this.cam.x, p.x);
+                if (Math.abs(hx - px) > vfxViewHalfW * 2.5) return;
                 const py = p.y - this.cam.y - 24;
                 ctx.strokeStyle = 'rgba(244, 63, 94, 0.78)';
                 ctx.lineWidth = 1.6;
@@ -1071,6 +1070,7 @@ export const rendererMethods = {
     
         this.projectiles.forEach(p => {
             const px = wrapDX(this.cam.x, p.x);
+            if (Math.abs(px) > vfxViewHalfW + 140) return;
             const py = p.y - this.cam.y;
     
             ctx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -1084,12 +1084,14 @@ export const rendererMethods = {
                     : (p.arrowKind === 'gale' ? 'rgba(52, 211, 153, 0.78)' : 'rgba(253, 224, 71, 0.75)');
                 ctx.lineWidth = 2.6;
                 ctx.beginPath();
+                let prevTx = null;
                 for (let t = 0; t < p.trail.length; t++) {
                     const pt = p.trail[t];
                     const tx = wrapDX(this.cam.x, pt.x);
                     const ty = pt.y - this.cam.y - pt.z;
-                    if (t === 0) ctx.moveTo(tx, ty);
+                    if (t === 0 || (prevTx !== null && Math.abs(tx - prevTx) > WORLD_W * 0.25)) ctx.moveTo(tx, ty);
                     else ctx.lineTo(tx, ty);
+                    prevTx = tx;
                 }
                 ctx.stroke();
             }
@@ -1239,11 +1241,12 @@ export const rendererMethods = {
                     ctx.fillStyle = 'rgba(224, 242, 254, 0.18)';
                     ctx.fillRect(0, 0, w, h);
                 }
-                ctx.save();
-                for (let i = 0; i < this.weatherParticles.length; i++) {
-                    const wp = this.weatherParticles[i];
-                    wp.x = (wp.x + wp.speedX * 0.016 + w) % w;
-                    wp.y = (wp.y + wp.speedY * 0.016) % h;
+                if (w > 0 && h > 0) {
+                    ctx.save();
+                    for (let i = 0; i < this.weatherParticles.length; i++) {
+                        const wp = this.weatherParticles[i];
+                        wp.x = (((wp.x + wp.speedX * 0.016) % w) + w) % w;
+                        wp.y = (((wp.y + wp.speedY * 0.016) % h) + h) % h;
                     if (this.weatherMode === 1) {
                         ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
                         ctx.lineWidth = 1.5;
@@ -1264,6 +1267,7 @@ export const rendererMethods = {
                     }
                 }
                 ctx.restore();
+                }
             }
         }
     
@@ -1282,7 +1286,7 @@ export const rendererMethods = {
         }
     },
 
-    render3DPlanetaryGlobe(ctx, w, h) {
+    render3DPlanetaryGlobe(ctx, w = this.canvas.width, h = this.canvas.height) {
         ctx.fillStyle = '#050811';
         ctx.fillRect(0, 0, w, h);
 
@@ -1331,23 +1335,27 @@ export const rendererMethods = {
             ctx.stroke();
         }
     
+        const visibleContinents = [];
         for (let c = 0; c < CONTINENTS.length; c++) {
             const cont = CONTINENTS[c];
             const lon = (c / 6) * Math.PI * 2 + this.globeYaw;
             const x3d = Math.sin(lon);
             const z3d = Math.cos(lon);
-            if (z3d > -0.15) {
-                const sx = cx + x3d * R * 0.78;
-                const sy = cy + Math.sin(this.globePitch) * R * 0.25;
-                ctx.fillStyle = cont.grass;
-                ctx.beginPath();
-                ctx.ellipse(sx, sy, R * 0.22 * Math.max(0.25, z3d), R * 0.32, 0, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = '#fef08a';
-                ctx.font = 'bold 11px Cinzel';
-                ctx.textAlign = 'center';
-                ctx.fillText(cont.name, sx, sy);
-            }
+            if (z3d > -0.15) visibleContinents.push({ cont, x3d, z3d });
+        }
+        visibleContinents.sort((a, b) => a.z3d - b.z3d);
+        for (let i = 0; i < visibleContinents.length; i++) {
+            const { cont, x3d, z3d } = visibleContinents[i];
+            const sx = cx + x3d * R * 0.78;
+            const sy = cy + Math.sin(this.globePitch) * R * 0.25;
+            ctx.fillStyle = cont.grass;
+            ctx.beginPath();
+            ctx.ellipse(sx, sy, R * 0.22 * Math.max(0.25, z3d), R * 0.32, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#fef08a';
+            ctx.font = 'bold 11px Cinzel';
+            ctx.textAlign = 'center';
+            ctx.fillText(cont.name, sx, sy);
         }
 
         // Drifting cloud wisps
@@ -1397,11 +1405,23 @@ export const rendererMethods = {
         mctx.fillStyle = '#0284c7';
         mctx.fillRect(0, mh * 0.45, mw, 3);
     
+        const mapY = (y) => Math.max(1, Math.min(mh - 2, ((y - 1200) / 1800) * mh));
+
+        if (Array.isArray(this.mithrilCaverns)) {
+            mctx.fillStyle = '#22d3ee';
+            for (let i = 0; i < this.mithrilCaverns.length; i++) {
+                const cav = this.mithrilCaverns[i];
+                const cxm = (cav.x / WORLD_W) * mw;
+                const cym = mapY(cav.y);
+                mctx.fillRect(cxm - 1.5, cym - 1.5, 3, 3);
+            }
+        }
+
         mctx.fillStyle = '#4ade80';
         for (let i = 0; i < this.villagers.length; i++) {
             const u = this.villagers[i];
             const mx = (u.x / WORLD_W) * mw;
-            const my = ((u.y - 1200) / 1800) * mh;
+            const my = mapY(u.y);
             mctx.fillRect(mx, my, 2, 2);
         }
     
@@ -1409,7 +1429,7 @@ export const rendererMethods = {
         for (let i = 0; i < this.enemies.length; i++) {
             const e = this.enemies[i];
             const mx = (e.x / WORLD_W) * mw;
-            const my = ((e.y - 1200) / 1800) * mh;
+            const my = mapY(e.y);
             mctx.fillRect(mx, my, 2.5, 2.5);
         }
     
@@ -1417,7 +1437,7 @@ export const rendererMethods = {
         if (hero) {
             mctx.fillStyle = '#fde047';
             mctx.beginPath();
-            mctx.arc((hero.x / WORLD_W) * mw, ((hero.y - 1200) / (WORLD_H - 1400)) * mh, 3.5, 0, Math.PI * 2);
+            mctx.arc((hero.x / WORLD_W) * mw, mapY(hero.y), 3.5, 0, Math.PI * 2);
             mctx.fill();
         }
     

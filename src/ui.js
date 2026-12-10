@@ -3,6 +3,40 @@ import {
     wrapX, wrapDX, wrappedDist
 } from './constants.js';
 
+const ALL_MODAL_PANELS = [
+    'economyPanel',
+    'emotionsPanel',
+    'diplomacyPanel',
+    'techForgePanel',
+    'creatorPanel',
+    'chroniclePanel'
+];
+
+function escapeHtml(val) {
+    return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function sanitizeCssColor(val, fallback = '#475569') {
+    const s = String(val ?? '').trim();
+    if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return s;
+    if (/^(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/+-]+\)$/.test(s)) return s;
+    return fallback;
+}
+
+function hideOtherPanels(exceptId) {
+    for (let i = 0; i < ALL_MODAL_PANELS.length; i++) {
+        const id = ALL_MODAL_PANELS[i];
+        if (id === exceptId) continue;
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+    }
+}
+
 export const uiMethods = {
     screenToWorld(sx, sy) {
         const cx = this.canvas.width * 0.5;
@@ -15,6 +49,8 @@ export const uiMethods = {
     bindInputEvents() {
         let isDragging = false;
         let dragMoved = false;
+        let dragStartX = 0;
+        let dragStartY = 0;
         let lastX = 0;
         let lastY = 0;
         let pinchStartDist = 0;
@@ -23,6 +59,8 @@ export const uiMethods = {
         this.canvas.addEventListener('mousedown', (e) => {
             isDragging = true;
             dragMoved = false;
+            dragStartX = e.clientX;
+            dragStartY = e.clientY;
             lastX = e.clientX;
             lastY = e.clientY;
             if ((this.boxSelectMode || e.shiftKey) && !this.globeMode) {
@@ -34,7 +72,7 @@ export const uiMethods = {
             if (!isDragging) return;
             const dx = e.clientX - lastX;
             const dy = e.clientY - lastY;
-            if (Math.hypot(dx, dy) > 5) dragMoved = true;
+            if (Math.hypot(e.clientX - dragStartX, e.clientY - dragStartY) > 5) dragMoved = true;
             lastX = e.clientX;
             lastY = e.clientY;
             if (this.lassoRect) {
@@ -46,8 +84,9 @@ export const uiMethods = {
                 this.globeYaw -= dx * 0.006;
                 this.globePitch = Math.max(-0.9, Math.min(0.9, this.globePitch + dy * 0.005));
             } else {
-                if (dragMoved && this.cam.followSelected) {
+                if (dragMoved && (this.cam.followSelected || this.duelCamActive)) {
                     this.cam.followSelected = false;
+                    this.duelCamActive = false;
                     this.updateZoomHUD();
                 }
                 this.cam.targetX = wrapX(this.cam.targetX - dx / this.cam.zoom);
@@ -78,6 +117,8 @@ export const uiMethods = {
                 this.updateZoomHUD();
                 return;
             }
+            this.cam.followSelected = false;
+            this.duelCamActive = false;
             const wp = this.screenToWorld(e.clientX, e.clientY);
             this.cam.targetX = wp.x;
             this.cam.targetY = Math.max(1220, Math.min(WORLD_H - 180, wp.y));
@@ -112,8 +153,10 @@ export const uiMethods = {
             if (e.touches.length === 1) {
                 isDragging = true;
                 dragMoved = false;
-                lastX = e.touches[0].clientX;
-                lastY = e.touches[0].clientY;
+                dragStartX = e.touches[0].clientX;
+                dragStartY = e.touches[0].clientY;
+                lastX = dragStartX;
+                lastY = dragStartY;
                 if (this.boxSelectMode && !this.globeMode) {
                     this.lassoRect = { x1: lastX, y1: lastY, x2: lastX, y2: lastY };
                 }
@@ -144,21 +187,39 @@ export const uiMethods = {
                 const midX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
                 const midY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
                 const scale = dist / pinchStartDist;
-                this.zoomAtScreenPoint(pinchStartZoom * scale, midX, midY);
+                if (this.globeMode) {
+                    if (scale > 1.15) {
+                        this.globeMode = false;
+                        this.cam.zoom = 0.28;
+                        this.cam.targetZoom = 0.52;
+                        pinchStartDist = dist;
+                        pinchStartZoom = this.cam.targetZoom;
+                        this.updateZoomHUD();
+                    }
+                    return;
+                }
+                const nextZoom = pinchStartZoom * scale;
+                if (nextZoom < this.cam.minZoom && scale < 0.9) {
+                    this.globeMode = true;
+                    this.updateZoomHUD();
+                    return;
+                }
+                this.zoomAtScreenPoint(nextZoom, midX, midY);
                 return;
             }
             if (!isDragging || e.touches.length !== 1) return;
             const dx = e.touches[0].clientX - lastX;
             const dy = e.touches[0].clientY - lastY;
-            if (Math.hypot(dx, dy) > 6) dragMoved = true;
+            if (Math.hypot(e.touches[0].clientX - dragStartX, e.touches[0].clientY - dragStartY) > 6) dragMoved = true;
             lastX = e.touches[0].clientX;
             lastY = e.touches[0].clientY;
             if (this.globeMode) {
                 this.globeYaw -= dx * 0.006;
                 this.globePitch = Math.max(-0.9, Math.min(0.9, this.globePitch + dy * 0.005));
             } else {
-                if (dragMoved && this.cam.followSelected) {
+                if (dragMoved && (this.cam.followSelected || this.duelCamActive)) {
                     this.cam.followSelected = false;
+                    this.duelCamActive = false;
                     this.updateZoomHUD();
                 }
                 this.cam.targetX = wrapX(this.cam.targetX - dx / this.cam.zoom);
@@ -186,10 +247,14 @@ export const uiMethods = {
         if (this.minimapCanvas) {
             const jumpRadar = (ev) => {
                 const rect = this.minimapCanvas.getBoundingClientRect();
+                if (!rect || rect.width <= 0) return;
                 const ratioX = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
                 this.globeMode = false;
+                this.cam.followSelected = false;
+                this.duelCamActive = false;
                 this.cam.targetX = ratioX * WORLD_W;
                 this.cam.targetY = 2280;
+                this.updateZoomHUD();
             };
             this.minimapCanvas.addEventListener('mousedown', jumpRadar);
             this.minimapCanvas.addEventListener('mousemove', (ev) => {
@@ -209,15 +274,15 @@ export const uiMethods = {
             else if (k === '=' || k === '+') this.zoomByStep(1.25);
             else if (k === '-') this.zoomByStep(0.8);
             else if (k === 'escape') {
-                ['economyPanel', 'emotionsPanel', 'diplomacyPanel', 'techForgePanel', 'creatorPanel'].forEach(id => {
-                    const el = document.getElementById(id);
-                    if (el) el.classList.add('hidden');
-                });
+                hideOtherPanels(null);
+                const census = document.getElementById('oneRingCensusPanel');
+                if (census) census.style.display = 'none';
             } else if (k >= '1' && k <= '6') {
                 const cont = CONTINENTS[parseInt(k, 10) - 1];
                 if (cont) {
                     this.globeMode = false;
                     this.cam.followSelected = false;
+                    this.duelCamActive = false;
                     this.cam.targetX = cont.xStart + 820;
                     this.cam.targetY = 2320;
                     this.updateZoomHUD();
@@ -482,7 +547,7 @@ export const uiMethods = {
         if (hero) {
             this.enemies.filter(e => e.controlledByRing).forEach((p, idx) => {
                 p.targetX = wrapX(wp.x + Math.cos(idx) * 42);
-                p.targetY = wp.y + Math.sin(idx) * 28;
+                p.targetY = Math.max(1340, Math.min(WORLD_H - 180, wp.y + Math.sin(idx) * 28));
             });
         }
     },
@@ -492,10 +557,7 @@ export const uiMethods = {
         if (!panel) return;
         panel.classList.toggle('hidden');
         if (!panel.classList.contains('hidden')) {
-            document.getElementById('diplomacyPanel').classList.add('hidden');
-            document.getElementById('techForgePanel').classList.add('hidden');
-            const em = document.getElementById('emotionsPanel');
-            if (em) em.classList.add('hidden');
+            hideOtherPanels('economyPanel');
             this.renderEconomyPanel();
         }
     },
@@ -571,9 +633,9 @@ export const uiMethods = {
     
         const top = [...this.villagers].sort((a, b) => (b.walletGold || 0) - (a.walletGold || 0)).slice(0, 8);
         list.innerHTML = top.map(u => `
-            <div onclick="game.selectCitizenById(${u.id})" class="stone-btn p-1.5 rounded-lg cursor-pointer">
-                <div class="font-bold text-amber-200 truncate">${u.isT101s ? '💍 ' : (u.personalityIcon || '🧑 ')}${u.name}</div>
-                <div class="text-stone-300 text-[9px] truncate">${u.profession} • Lv.${u.personalGearLevel || 1}</div>
+            <div onclick="game.selectCitizenById(${Number(u.id)})" class="stone-btn p-1.5 rounded-lg cursor-pointer">
+                <div class="font-bold text-amber-200 truncate">${u.isT101s ? '💍 ' : escapeHtml(u.personalityIcon || '🧑 ')}${escapeHtml(u.name)}</div>
+                <div class="text-stone-300 text-[9px] truncate">${escapeHtml(u.profession || 'citizen')} • Lv.${Number(u.personalGearLevel || u.gearLevel || 1)}</div>
                 <div class="text-yellow-300 font-bold mt-0.5">👛 ${Math.floor(u.walletGold || 0)}🪙 <span class="text-emerald-300 text-[9px]">(Tax: ${Math.floor(u.taxPaidTotal || 0)}🪙)</span></div>
             </div>
         `).join('');
@@ -584,10 +646,7 @@ export const uiMethods = {
         if (!panel) return;
         panel.classList.toggle('hidden');
         if (!panel.classList.contains('hidden')) {
-            ['economyPanel', 'emotionsPanel', 'diplomacyPanel', 'techForgePanel'].forEach(id => {
-                const el = document.getElementById(id);
-                if (el) el.classList.add('hidden');
-            });
+            hideOtherPanels('creatorPanel');
             this.renderBlueprintLibrary();
         }
     },
@@ -644,13 +703,18 @@ export const uiMethods = {
         const grid = document.getElementById('savedBlueprintsList');
         if (!grid || !Array.isArray(this.blueprints)) return;
         const compIcons = { timber: '🪵', stone: '🪨', metal: '⚔️', gold: '🪙', crystal: '🔮', gears: '⚙️' };
-        grid.innerHTML = this.blueprints.map(bp => `
-            <div onclick="game.buildFromBlueprint('${bp.id}')" class="stone-btn p-1.5 rounded-lg cursor-pointer border" style="border-color:${bp.color}">
-                <div class="font-bold text-amber-200 truncate">${bp.icon} ${bp.name}</div>
-                <div class="text-[9px] text-cyan-200 truncate">${bp.category.toUpperCase()} • ${bp.components.map(c => compIcons[c] || c).join('')}</div>
-                <div class="text-[9px] text-emerald-300 truncate">Built: ${bp.builtCount || 0}×</div>
+        grid.innerHTML = this.blueprints.map(bp => {
+            const safeId = escapeHtml(String(bp.id ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+            const safeColor = sanitizeCssColor(bp.color, '#38bdf8');
+            const comps = Array.isArray(bp.components) ? bp.components.map(c => escapeHtml(compIcons[c] || c)).join('') : '';
+            return `
+            <div onclick="game.buildFromBlueprint('${safeId}')" class="stone-btn p-1.5 rounded-lg cursor-pointer border" style="border-color:${safeColor}">
+                <div class="font-bold text-amber-200 truncate">${escapeHtml(bp.icon)} ${escapeHtml(bp.name)}</div>
+                <div class="text-[9px] text-cyan-200 truncate">${escapeHtml(String(bp.category || '').toUpperCase())} • ${comps}</div>
+                <div class="text-[9px] text-emerald-300 truncate">Built: ${Number(bp.builtCount || 0)}×</div>
             </div>
-        `).join('');
+        `;
+        }).join('');
     },
 
     toggleEmotionsPanel() {
@@ -658,9 +722,7 @@ export const uiMethods = {
         if (!panel) return;
         panel.classList.toggle('hidden');
         if (!panel.classList.contains('hidden')) {
-            document.getElementById('economyPanel').classList.add('hidden');
-            document.getElementById('diplomacyPanel').classList.add('hidden');
-            document.getElementById('techForgePanel').classList.add('hidden');
+            hideOtherPanels('emotionsPanel');
             this.renderEmotionsPanel();
         }
     },
@@ -678,14 +740,14 @@ export const uiMethods = {
             .sort((a, b) => (b.ambition + b.anger) - (a.ambition + a.anger))
             .slice(0, 8);
         grid.innerHTML = sample.map(u => `
-            <div onclick="game.selectCitizenById(${u.id})" class="stone-btn p-1.5 rounded-lg flex flex-col justify-between cursor-pointer border" style="border-color:${u.tribeColor || '#475569'}">
+            <div onclick="game.selectCitizenById(${Number(u.id)})" class="stone-btn p-1.5 rounded-lg flex flex-col justify-between cursor-pointer border" style="border-color:${sanitizeCssColor(u.tribeColor, '#475569')}">
                 <div class="flex items-center justify-between font-bold text-amber-200">
-                    <span class="truncate">${u.emotionIcon || '😄'} ${u.name}</span>
-                    <span class="text-[9px] px-1 rounded bg-stone-900 text-pink-300">${u.emotionLabel || 'Joyful'}</span>
+                    <span class="truncate">${escapeHtml(u.emotionIcon || '😄')} ${escapeHtml(u.name)}</span>
+                    <span class="text-[9px] px-1 rounded bg-stone-900 text-pink-300">${escapeHtml(u.emotionLabel || 'Joyful')}</span>
                 </div>
-                <div class="text-[9px] text-cyan-200 truncate">🏕️ Tribe: ${u.tribeName || 'Aethelgard Empire'}</div>
-                <div class="text-[9px] text-stone-300 truncate">Joy ${Math.round(u.joy)}% • Loyalty ${Math.round(u.loyalty)}% • Ambition ${Math.round(u.ambition)}%</div>
-                <div class="text-[9px] text-emerald-300 truncate">${u.mindDesire}</div>
+                <div class="text-[9px] text-cyan-200 truncate">🏕️ Tribe: ${escapeHtml(u.tribeName || 'Aethelgard Empire')}</div>
+                <div class="text-[9px] text-stone-300 truncate">Joy ${Math.round(u.joy || 0)}% • Loyalty ${Math.round(u.loyalty || 0)}% • Ambition ${Math.round(u.ambition || 0)}%</div>
+                <div class="text-[9px] text-emerald-300 truncate">${escapeHtml(u.mindDesire || '')}</div>
             </div>
         `).join('');
     },
@@ -697,6 +759,7 @@ export const uiMethods = {
         this.globeMode = false;
         this.cam.targetX = u.x;
         this.cam.targetY = u.y;
+        this.updateZoomHUD();
         this.updateInspector();
     },
 
@@ -705,10 +768,7 @@ export const uiMethods = {
         if (!panel) return;
         panel.classList.toggle('hidden');
         if (!panel.classList.contains('hidden')) {
-            document.getElementById('economyPanel').classList.add('hidden');
-            document.getElementById('techForgePanel').classList.add('hidden');
-            const em = document.getElementById('emotionsPanel');
-            if (em) em.classList.add('hidden');
+            hideOtherPanels('diplomacyPanel');
             this.renderDiplomacyPanel();
         }
     },
@@ -719,15 +779,15 @@ export const uiMethods = {
         box.innerHTML = this.aiPlayers.map(ai => `
             <div class="stone-panel p-2 rounded-lg border border-stone-600 flex flex-col justify-between gap-1">
                 <div class="font-bold text-amber-200 flex items-center justify-between">
-                    <span>${ai.icon} ${ai.name}</span>
-                    <span class="text-[9px] px-1.5 py-0.5 rounded bg-stone-800 ${ai.stance === 'hostile' ? 'text-rose-300' : (ai.stance === 'allied' ? 'text-emerald-300' : 'text-cyan-200')}">${ai.stance.toUpperCase()} (${ai.relationScore ?? 0})</span>
+                    <span>${escapeHtml(ai.icon)} ${escapeHtml(ai.name)}</span>
+                    <span class="text-[9px] px-1.5 py-0.5 rounded bg-stone-800 ${ai.stance === 'hostile' ? 'text-rose-300' : (ai.stance === 'allied' ? 'text-emerald-300' : 'text-cyan-200')}">${escapeHtml(String(ai.stance || 'neutral').toUpperCase())} (${Number(ai.relationScore ?? 0)})</span>
                 </div>
-                <div class="text-[9px] text-stone-300">${ai.tribe} • Age ${(ai.ageLevel || 1) + 1} • ${ai.gold}🪙</div>
-                <div class="text-[9px] text-amber-200/80 italic">${ai.diplomacyReason || ai.warGoal || 'Developing'}</div>
+                <div class="text-[9px] text-stone-300">${escapeHtml(ai.tribe)} • Age ${Number(ai.ageLevel ?? 0) + 1} • ${Number(ai.gold || 0)}🪙</div>
+                <div class="text-[9px] text-amber-200/80 italic">${escapeHtml(ai.diplomacyReason || ai.warGoal || 'Developing')}</div>
                 <div class="flex items-center gap-1 mt-1">
-                    <button onclick="game.spectateAICapital(${ai.id})" class="stone-btn px-1.5 py-0.5 rounded text-[9px] text-amber-200 flex-1">📷 View</button>
-                    <button onclick="game.allyAIPlayer(${ai.id})" class="wood-btn px-1.5 py-0.5 rounded text-[9px] text-emerald-200 flex-1">🤝 Ally (45🪙)</button>
-                    <button onclick="game.subjugateAIPlayer(${ai.id})" class="ring-btn px-1.5 py-0.5 rounded text-[9px] text-yellow-200 flex-1">💍 Vassal</button>
+                    <button onclick="game.spectateAICapital(${Number(ai.id)})" class="stone-btn px-1.5 py-0.5 rounded text-[9px] text-amber-200 flex-1">📷 View</button>
+                    <button onclick="game.allyAIPlayer(${Number(ai.id)})" class="wood-btn px-1.5 py-0.5 rounded text-[9px] text-emerald-200 flex-1">🤝 Ally (45🪙)</button>
+                    <button onclick="game.subjugateAIPlayer(${Number(ai.id)})" class="ring-btn px-1.5 py-0.5 rounded text-[9px] text-yellow-200 flex-1">💍 Vassal</button>
                 </div>
             </div>
         `).join('');
@@ -737,8 +797,11 @@ export const uiMethods = {
         const ai = this.aiPlayers.find(a => a.id === aiId);
         if (!ai) return;
         this.globeMode = false;
+        this.cam.followSelected = false;
+        this.duelCamActive = false;
         this.cam.targetX = ai.x;
         this.cam.targetY = ai.y;
+        this.updateZoomHUD();
         this.showBanner(ai.icon, `Spectating ${ai.name} of ${ai.tribe}!`);
     },
 
@@ -778,10 +841,7 @@ export const uiMethods = {
         if (!panel) return;
         panel.classList.toggle('hidden');
         if (!panel.classList.contains('hidden')) {
-            document.getElementById('economyPanel').classList.add('hidden');
-            document.getElementById('diplomacyPanel').classList.add('hidden');
-            const em = document.getElementById('emotionsPanel');
-            if (em) em.classList.add('hidden');
+            hideOtherPanels('techForgePanel');
             this.renderTechForgePanel();
         }
     },
@@ -843,10 +903,15 @@ export const uiMethods = {
     toggleDuelCam() {
         this.duelCamActive = !this.duelCamActive;
         this.cam.targetZoom = this.duelCamActive ? 1.68 : 1.04;
-        const hero = this.villagers.find(v => v.isT101s);
-        if (hero && this.duelCamActive) {
-            this.cam.targetX = hero.x;
-            this.cam.targetY = hero.y;
+        if (this.duelCamActive) {
+            this.globeMode = false;
+            const focus = (typeof this.getRingBearer === 'function' ? this.getRingBearer() : null) || this.villagers.find(v => v.isT101s);
+            if (focus) {
+                this.selectedIds = [focus.id];
+                this.cam.targetX = focus.x;
+                this.cam.targetY = focus.y;
+                this.updateInspector();
+            }
         }
         this.updateZoomHUD();
     },
@@ -940,6 +1005,7 @@ export const uiMethods = {
         if (!p) return;
         p.classList.toggle('hidden');
         if (!p.classList.contains('hidden')) {
+            hideOtherPanels('chroniclePanel');
             this.renderChronicleBook();
         }
     },
@@ -961,10 +1027,10 @@ export const uiMethods = {
         container.innerHTML = entries.map(e => `
             <div class="bg-stone-900/85 border border-stone-700/80 rounded-lg p-2">
                 <div class="flex items-center justify-between text-amber-300 font-bold mb-0.5">
-                    <span>📜 ${e.title}</span>
-                    <span class="text-[10px] text-stone-400">Year ${e.year}</span>
+                    <span>📜 ${escapeHtml(e.title)}</span>
+                    <span class="text-[10px] text-stone-400">Year ${Number(e.year ?? 1)}</span>
                 </div>
-                <div class="text-stone-200 leading-snug">${e.story}</div>
+                <div class="text-stone-200 leading-snug">${escapeHtml(e.story)}</div>
             </div>
         `).join('');
     },
@@ -1001,6 +1067,10 @@ export const uiMethods = {
         const swimTag = (u.bender === 'water' || u.bender === 'avatar') ? ' • 🌊 Water-Surfer' : (u.canSwim ? ' • 🏊 Swimmer' : ' • 🚫 Non-Swimmer');
         setTxt('selRole', `Mind: ${u.mindDesire} • ⚔️ ${u.kills || 0} Kills • 😨 Fear ${Math.round(u.fear || 0)}%${swimTag}${mountTag}${ringTag}`);
         setTxt('ringToggleBtnText', u.hasOneRing ? 'Remove Ring' : 'Bestow Ring');
+        setTxt('invincibleBtnText', `Invincible: ${u.invincible ? 'ON' : 'OFF'}`);
+        setTxt('lightningSpdBtnText', `Lightning Spd: ${u.lightningSpeed ? 'ON' : 'OFF'}`);
+        setTxt('soarBtnText', u.skySoar ? 'Soaring' : 'Grounded');
+        setTxt('squadBtnLabel', `Squad (${this.selectedIds ? this.selectedIds.length : 1})`);
         setTxt('puppetCountText', this.enemies.filter(e => e.controlledByRing).length);
     }
 };
