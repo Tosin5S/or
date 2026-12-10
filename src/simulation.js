@@ -849,6 +849,8 @@ export class PrehistoricPlanetaryGame {
         const hero = this.requireRingBearer('One Ring Dominion');
         if (!hero) return;
         this.parryRings.push({ x: hero.x, y: hero.y, radius: 12, maxRadius: 280, color: '#f43f5e', life: 0.75 });
+        this._physicsEngine?.addDirectionalShake(12, 0, -1, 0.052);
+        this._physicsEngine?.impulseTreesRadial(this, hero.x, hero.y, 260, 2.5);
         let captured = 0;
         this.enemies.forEach(e => {
             if (!this.isEnemyHostileToPlayer(e)) return;
@@ -1956,6 +1958,8 @@ export class PrehistoricPlanetaryGame {
                 this.resources.gold += Math.round(bounty * 0.5);
                 if (victim.isBoss) {
                     this.housedRelics++;
+                    this._physicsEngine?.addDirectionalShake(11, 0, 1, 0.048);
+                    this._physicsEngine?.impulseTreesRadial(this, victim.x, victim.y, 220, 2.2);
                     this.showBanner('🏆', `${killer.name} slew ${victim.name} & claimed an Ancient Relic (+${bounty}🪙)!`);
                     this.addChronicle('heroes', `${killer.name} Slew ${victim.name}`, `At age ${Math.floor(killer.age || 20)}, ${killer.name} vanquished the mighty ${victim.name} in single combat (Total kills: ${killer.kills}).`);
                 } else if (killer.kills === 5 || killer.kills === 15) {
@@ -1971,7 +1975,8 @@ export class PrehistoricPlanetaryGame {
         if (!target || target.hp <= 0) return;
         u.attackCooldown = u.lightningSpeed ? 0.24 : 0.68;
         u.comboStep = ((u.comboStep || 0) + 1) % 3;
-        u.swingAnim = 0.45;
+        u._attackWindup = 0.14;
+        u.swingAnim = 0.48;
         u.facing = wrapDX(u.x, target.x) >= 0 ? 1 : -1;
 
         const highGroundBonus = this.getTerrainElevation(u.x, u.y) > this.getTerrainElevation(target.x, target.y) ? 1.25 : 1.0;
@@ -1990,25 +1995,30 @@ export class PrehistoricPlanetaryGame {
             return;
         }
 
-        // Directional Crescent Slash Ribbon & Clash Sparks
+        // 3-Phase Directional Tapered Crescent Smear Arc & Clash Sparks
         const attackAngle = Math.atan2(target.y - u.y, wrapDX(u.x, target.x));
+        const isHeavyStrike = Boolean(u.hasOneRing || u.comboStep === 2);
         this.slashRibbons.push({
             x: wrapX(u.x + Math.cos(attackAngle) * 18),
             y: u.y + Math.sin(attackAngle) * 12 - 12,
             facing: u.facing,
             angle: attackAngle,
-            radius: u.hasOneRing ? 28 : 22,
+            radius: isHeavyStrike ? (u.hasOneRing ? 31 : 27) : 21,
+            width: isHeavyStrike ? 8.5 : 5.5,
+            comboStep: u.comboStep || 0,
+            isHeavy: isHeavyStrike,
             color: u.hasOneRing ? '#f43f5e' : (FIGHTING_STYLES[u.fightingStyle]?.color || '#fbbf24'),
-            life: 0.26
+            life: 0.28,
+            maxLife: 0.28
         });
-        for (let s = 0; s < 5; s++) {
+        for (let s = 0; s < (isHeavyStrike ? 8 : 5); s++) {
             this.clashSparks.push({
                 x: target.x,
                 y: target.y - 14,
-                vx: (Math.random() - 0.5) * 140,
-                vy: -40 - Math.random() * 90,
-                color: '#fde047',
-                life: 0.32
+                vx: Math.cos(attackAngle) * 45 + (Math.random() - 0.5) * 145,
+                vy: -40 - Math.random() * 95,
+                color: isHeavyStrike ? '#fb923c' : '#fde047',
+                life: 0.34
             });
         }
 
@@ -2026,8 +2036,14 @@ export class PrehistoricPlanetaryGame {
         target.hp -= dmg;
         target.hitFlash = 0.18;
         if (u.hasOneRing || u.comboStep === 2 || dmg >= 36) {
-            u._hitStopTimer = Math.max(u._hitStopTimer || 0, 0.052);
-            target._hitStopTimer = Math.max(target._hitStopTimer || 0, 0.058);
+            u._hitStopTimer = Math.max(u._hitStopTimer || 0, 0.055);
+            target._hitStopTimer = Math.max(target._hitStopTimer || 0, 0.062);
+            this._physicsEngine?.addDirectionalShake(
+                u.hasOneRing ? 6.5 : 4.2,
+                Math.cos(attackAngle),
+                Math.sin(attackAngle),
+                u.hasOneRing ? 0.026 : 0.015
+            );
         }
         const kbForce = (u.hasOneRing ? 240 : 145) * (u.comboStep === 2 ? 1.4 : 1.0);
         this.applyKnockback(target, u.x, u.y, kbForce);
@@ -2147,26 +2163,41 @@ export class PrehistoricPlanetaryGame {
     handleUnitDeath(u, cause = 'Fell in battle', killer = null, isEnemy = false) {
         if (!u || u._deadHandled) return;
         u._deadHandled = true;
-        // Spawn physical ragdoll / death tumble body so fallen units don't vanish abruptly
+        // Spawn 5-point Verlet stick-ragdoll body (head, chest, hip, hand, foot)
         if (Array.isArray(this.dyingUnits)) {
             if (this.dyingUnits.length >= 40) this.dyingUnits.shift();
             const kvx = (u.kx || 0) * 0.85 + (u.vx || 0) * 0.35 + (Math.random() - 0.5) * 35;
             const kvy = (u.ky || 0) * 0.85 + (u.vy || 0) * 0.35 + (Math.random() - 0.5) * 20;
+            const kvz = Math.max(95, Math.min(210, 95 + Math.hypot(kvx, kvy) * 0.45));
+            const baseZ = Math.max(4, u.z || 4);
+            const sc = (u.isBoss ? 1.7 : 1.0) * (u.childScale || 1.0);
+            const fDir = u.facing || 1;
+            const tumble = (kvx >= 0 ? 1 : -1) * (55 + Math.random() * 45);
+            const nodes = [
+                { x: fDir * 1.5 * sc, y: 0, z: baseZ + 18 * sc, vx: kvx + tumble * 0.9, vy: kvy + (Math.random() - 0.5) * 30, vz: kvz + 25 }, // 0: head
+                { x: 0, y: 0, z: baseZ + 12 * sc, vx: kvx + tumble * 0.35, vy: kvy, vz: kvz + 10 },                                             // 1: chest
+                { x: 0, y: 0, z: baseZ + 5 * sc, vx: kvx - tumble * 0.15, vy: kvy, vz: kvz },                                                  // 2: hip
+                { x: fDir * 6 * sc, y: 1.5 * sc, z: baseZ + 11 * sc, vx: kvx + tumble * 1.15, vy: kvy + 24, vz: kvz + 18 },                    // 3: hand
+                { x: -fDir * 3 * sc, y: -1 * sc, z: baseZ + 1 * sc, vx: kvx - tumble * 0.85, vy: kvy - 20, vz: kvz - 15 }                      // 4: foot
+            ];
             this.dyingUnits.push({
                 x: u.x,
                 y: u.y,
-                z: Math.max(4, u.z || 4),
+                z: baseZ,
                 vx: kvx,
                 vy: kvy,
-                vz: Math.max(95, Math.min(210, 95 + Math.hypot(kvx, kvy) * 0.45)),
+                vz: kvz,
                 rot: 0,
                 vRot: (kvx >= 0 ? 1 : -1) * (6 + Math.random() * 6),
-                facing: u.facing || 1,
+                facing: fDir,
                 color: u.tribeColor || u.color || '#0f766e',
                 name: u.name,
                 isEnemy,
                 isBoss: Boolean(u.isBoss),
                 childScale: u.childScale || 1.0,
+                nodes,
+                _waterSplashed: false,
+                _splashRadius: 0,
                 life: 5.0,
                 maxLife: 5.0
             });
@@ -2573,6 +2604,7 @@ export class PrehistoricPlanetaryGame {
             if (u.thoughtTimer > 0) u.thoughtTimer = Math.max(0, u.thoughtTimer - dt);
             if (u.attackCooldown > 0) u.attackCooldown = Math.max(0, u.attackCooldown - dt);
             if (u.swingAnim > 0) u.swingAnim = Math.max(0, u.swingAnim - dt * 2.2);
+            if ((u._attackWindup || 0) > 0) u._attackWindup = Math.max(0, u._attackWindup - dt);
             if (u.dodgeAnim > 0) u.dodgeAnim = Math.max(0, u.dodgeAnim - dt * 1.8);
             if (u.blockAnim > 0) u.blockAnim = Math.max(0, u.blockAnim - dt * 2.0);
 
@@ -2702,6 +2734,8 @@ export class PrehistoricPlanetaryGame {
             }
             if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
             if ((e._hitStopTimer || 0) > 0) e._hitStopTimer = Math.max(0, e._hitStopTimer - dt);
+            if ((e.swingAnim || 0) > 0) e.swingAnim = Math.max(0, e.swingAnim - dt * 2.2);
+            if ((e._attackWindup || 0) > 0) e._attackWindup = Math.max(0, e._attackWindup - dt);
             if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt * enemyTimeScale);
             const eTerrMult = this.applyTerrainPhysics(e, dt * enemyTimeScale, true);
             if (this.oneRing.dropped && !e.controlledByRing) {
@@ -2782,12 +2816,26 @@ export class PrehistoricPlanetaryGame {
                     } else if ((e.attackCooldown || 0) <= 0) {
                         e.vx = 0;
                         e.vy = 0;
+                        e._attackWindup = 0.12;
                         e.swingAnim = 0.45;
                         e.attackCooldown = e.hasOneRing ? 0.65 : (e.fightingStyle === 'archery' ? 1.4 : 1.1);
                         const edmg = e.attack || 12;
                         if (e.fightingStyle === 'archery') {
                             this.spawnParabolicArrow(e, nearest.x, nearest.y, 'broadhead', nearest);
                         } else {
+                            const eAng = Math.atan2(nearest.y - e.y, wrapDX(e.x, nearest.x));
+                            this.slashRibbons.push({
+                                x: wrapX(e.x + Math.cos(eAng) * 16),
+                                y: e.y + Math.sin(eAng) * 10 - 12,
+                                facing: e.facing || 1,
+                                angle: eAng,
+                                radius: e.isBoss ? 34 : 20,
+                                width: e.isBoss ? 9 : 5,
+                                isHeavy: Boolean(e.isBoss || e.hasOneRing),
+                                color: e.isBoss ? '#f43f5e' : '#fb7185',
+                                life: 0.24,
+                                maxLife: 0.24
+                            });
                             if (e.bender) {
                                 const bColor = e.bender === 'fire' ? '#f97316' : (e.bender === 'water' ? '#38bdf8' : (e.bender === 'earth' ? '#a3e635' : '#e2e8f0'));
                                 this.parryRings.push({ x: nearest.x, y: nearest.y, radius: 8, maxRadius: 48, color: bColor, life: 0.3 });
@@ -3148,6 +3196,13 @@ export class PrehistoricPlanetaryGame {
             m.progress += dt * 1.35;
             if (m.progress >= 1) {
                 this.parryRings.push({ x: m.targetX, y: m.targetY, radius: 14, maxRadius: 185, color: '#f97316', life: 0.65 });
+                this._physicsEngine?.addDirectionalShake(14, 0, 1, 0.06);
+                this._physicsEngine?.impulseTreesRadial(this, m.targetX, m.targetY, 260, 2.8);
+                this._physicsEngine?.spawnGroundDecal(m.targetX, m.targetY, 'scorch', 42);
+                this._physicsEngine?.spawnGroundDecal(m.targetX, m.targetY, 'crack', 36);
+                for (let sp = 0; sp < 5; sp++) {
+                    this._physicsEngine?.spawnSmokeOrSteam(m.targetX + (Math.random() - 0.5) * 32, m.targetY + (Math.random() - 0.5) * 18, 10, false, this._worldOrder?.windVx || 12);
+                }
                 const meteorCaster = this.getSelectedUnit() || this.getRingBearer();
                 this.enemies.forEach(e => {
                     if (this.isEnemyHostileToPlayer(e) && wrappedDist(e.x, e.y, m.targetX, m.targetY) < 185) {
@@ -3161,7 +3216,8 @@ export class PrehistoricPlanetaryGame {
             }
         }
 
-        // Update Bouncing Death Tumble Bodies
+        // Update 5-Point Verlet / PBD Ragdoll Death Bodies
+        const ragDt = Math.min(0.05, Math.max(0.001, dt));
         for (let i = this.dyingUnits.length - 1; i >= 0; i--) {
             const d = this.dyingUnits[i];
             d.life -= dt;
@@ -3169,7 +3225,87 @@ export class PrehistoricPlanetaryGame {
                 this.dyingUnits.splice(i, 1);
                 continue;
             }
-            if (d.z > 0 || Math.abs(d.vz) > 1 || Math.hypot(d.vx, d.vy) > 2) {
+            if (d._waterSplashed && (d._splashRadius || 0) < 34) {
+                d._splashRadius = Math.min(34, (d._splashRadius || 4) + ragDt * 42);
+            }
+            if (Array.isArray(d.nodes) && d.nodes.length >= 5) {
+                const sc = (d.isBoss ? 1.7 : 1.0) * (d.childScale || 1.0);
+                const slope = getTerrainSlopeAt(d.x, d.y);
+                const inRiver = Math.abs(d.y - RIVER_Y) < 52;
+                const prePos = [];
+                for (let nIdx = 0; nIdx < d.nodes.length; nIdx++) {
+                    const n = d.nodes[nIdx];
+                    n.vz -= 480 * ragDt;
+                    if (n.z <= 1.2) {
+                        n.vx -= (slope.gx || 0) * 90 * ragDt;
+                        n.vy -= (slope.gy || 0) * 90 * ragDt;
+                    }
+                    n.x += n.vx * ragDt;
+                    n.y += n.vy * ragDt;
+                    n.z += n.vz * ragDt;
+                    if (n.z <= 0) {
+                        n.z = 0;
+                        if (n.vz < -42) {
+                            n.vz = Math.abs(n.vz) * (inRiver ? 0.14 : 0.30);
+                            n.vx *= inRiver ? 0.45 : 0.62;
+                            n.vy *= inRiver ? 0.45 : 0.62;
+                        } else {
+                            n.vz = 0;
+                            const damp = Math.exp(-(inRiver ? 11 : 8) * ragDt);
+                            n.vx *= damp;
+                            n.vy *= damp;
+                        }
+                    }
+                    prePos.push(n.x, n.y, n.z);
+                }
+                const bones = [
+                    [0, 1, 6.2 * sc], // head-chest
+                    [1, 2, 8.0 * sc], // chest-hip
+                    [1, 3, 8.2 * sc], // chest-hand
+                    [2, 4, 9.2 * sc]  // hip-foot
+                ];
+                for (let iter = 0; iter < 2; iter++) {
+                    for (let bIdx = 0; bIdx < bones.length; bIdx++) {
+                        const [ia, ib, rest] = bones[bIdx];
+                        const a = d.nodes[ia];
+                        const b = d.nodes[ib];
+                        const bdx = b.x - a.x;
+                        const bdy = b.y - a.y;
+                        const bdz = b.z - a.z;
+                        const dist = Math.hypot(bdx, bdy, bdz) || 0.001;
+                        const corr = ((dist - rest) / dist) * 0.5;
+                        a.x += bdx * corr;
+                        a.y += bdy * corr;
+                        a.z = Math.max(0, a.z + bdz * corr);
+                        b.x -= bdx * corr;
+                        b.y -= bdy * corr;
+                        b.z = Math.max(0, b.z - bdz * corr);
+                    }
+                }
+                const invDt = 0.5 / Math.max(0.008, ragDt);
+                for (let nIdx = 0; nIdx < d.nodes.length; nIdx++) {
+                    const n = d.nodes[nIdx];
+                    n.vx = Math.max(-380, Math.min(380, n.vx + (n.x - prePos[nIdx * 3]) * invDt));
+                    n.vy = Math.max(-380, Math.min(380, n.vy + (n.y - prePos[nIdx * 3 + 1]) * invDt));
+                    n.vz = Math.max(-420, Math.min(420, n.vz + (n.z - prePos[nIdx * 3 + 2]) * invDt));
+                }
+                // Re-center ragdoll coordinates around hip node (index 2) into world (d.x, d.y)
+                const hip = d.nodes[2];
+                const shiftX = hip.x;
+                const shiftY = hip.y;
+                d.x = wrapX(d.x + shiftX);
+                d.y = Math.max(1320, Math.min(WORLD_H - 160, d.y + shiftY));
+                d.z = hip.z;
+                for (let nIdx = 0; nIdx < d.nodes.length; nIdx++) {
+                    d.nodes[nIdx].x -= shiftX;
+                    d.nodes[nIdx].y -= shiftY;
+                }
+                if (!d._waterSplashed && inRiver && d.z <= 2.5) {
+                    d._waterSplashed = true;
+                    d._splashRadius = 4;
+                    this._worldOrder?.spawnWaterSplash(d.x, d.y, '');
+                }
+            } else if (d.z > 0 || Math.abs(d.vz) > 1 || Math.hypot(d.vx, d.vy) > 2) {
                 d.x = wrapX(d.x + d.vx * dt);
                 d.y = Math.max(1320, Math.min(WORLD_H - 160, d.y + d.vy * dt));
                 d.vz -= 460 * dt;
@@ -3187,7 +3323,6 @@ export class PrehistoricPlanetaryGame {
                         d.vx *= Math.exp(-9 * dt);
                         d.vy *= Math.exp(-9 * dt);
                         d.vRot *= Math.exp(-10 * dt);
-                        // Settle onto side on ground
                         const restAngle = (d.facing >= 0 ? 1 : -1) * Math.PI * 0.48;
                         d.rot += (restAngle - d.rot) * Math.min(1, dt * 8);
                     }

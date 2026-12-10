@@ -75,6 +75,7 @@ export class SovereignWorldOrderEngine {
     this.ricochetArrows = [];
     this.elementalPatches = [];
     this.collapsingStructures = [];
+    this.collapseDebris = [];
     this.rubbleRuins = [];
     this.wildHerds = [];
     this.cropPlots = [];
@@ -167,6 +168,52 @@ export class SovereignWorldOrderEngine {
     b._collapsed = true;
     this.logChronicleEvent(`🏚️ ${b.name || 'Structure'} was destroyed by ${(destroyerName || 'Siege').split('-')[0]}!`);
     this.collapsingStructures.push({ ...b, life: 1.45, maxLife: 1.45, destroyerName });
+    // Spawn multi-piece 3D rigid-body collapse debris (roof timbers, masonry stones, embers)
+    if (!Array.isArray(this.collapseDebris)) this.collapseDebris = [];
+    const pieceColors = [
+      { kind: 'timber', color: '#78350f', stroke: '#451a03', w: 12, h: 4.5 },
+      { kind: 'stone', color: '#78716c', stroke: '#44403c', w: 8, h: 6.5 },
+      { kind: 'stone', color: '#a8a29e', stroke: '#57534e', w: 7, h: 5.5 },
+      { kind: 'ember', color: '#f97316', stroke: '#fde047', w: 4.5, h: 4.5 },
+    ];
+    const bRad = b.radius || 32;
+    for (let i = 0; i < 12; i++) {
+      if (this.collapseDebris.length >= 90) this.collapseDebris.shift();
+      const spec = pieceColors[i % pieceColors.length];
+      const ang = (i / 12) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+      const spd = 45 + Math.random() * 95;
+      this.collapseDebris.push({
+        x: wrapX(b.x + Math.cos(ang) * bRad * 0.35),
+        y: b.y + Math.sin(ang) * bRad * 0.25,
+        z: 14 + Math.random() * 28,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd * 0.6,
+        vz: 95 + Math.random() * 145,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 14,
+        w: spec.w * (0.85 + Math.random() * 0.35),
+        h: spec.h * (0.85 + Math.random() * 0.35),
+        color: spec.color,
+        stroke: spec.stroke,
+        kind: spec.kind,
+        life: 4.5 + Math.random() * 2.0,
+        maxLife: 6.5,
+      });
+    }
+    if (game._physicsEngine) {
+      game._physicsEngine.impulseTreesRadial(game, b.x, b.y, 185, 2.2);
+      game._physicsEngine.addDirectionalShake(9.5, 0, 1, 0.038);
+      game._physicsEngine.spawnGroundDecal(b.x, b.y, 'crack', bRad * 1.15);
+      for (let s = 0; s < 4; s++) {
+        game._physicsEngine.spawnSmokeOrSteam(
+          b.x + (Math.random() - 0.5) * bRad,
+          b.y + (Math.random() - 0.5) * bRad * 0.5,
+          14 + s * 5,
+          false,
+          this.windVx || 12
+        );
+      }
+    }
     this.rubbleRuins.push({
       x: b.x, y: b.y, radius: b.radius || 32, name: b.name || 'Structure', destroyerName: (destroyerName || 'Human').split('-')[0], life: 65.0
     });
@@ -2936,6 +2983,33 @@ export class SovereignWorldOrderEngine {
       ctx.fillText(`💥 COLLAPSING: ${cs.name}! (0/${cs.maxHp} HP)`, 0, -34);
       ctx.restore();
     }
+    if (Array.isArray(this.collapseDebris)) {
+      for (const deb of this.collapseDebris) {
+        const dx = wrapDX(game.cam.x, deb.x);
+        if (Math.abs(dx) > viewHalfW + 100) continue;
+        const dy = deb.y - game.cam.y;
+        const alpha = Math.max(0, Math.min(1, deb.life / 1.4));
+        ctx.save();
+        ctx.translate(dx, dy);
+        ctx.scale(1, invTilt);
+        ctx.globalAlpha = alpha;
+        // Ground shadow
+        const sh = Math.max(0.35, 1 - (deb.z || 0) / 120);
+        ctx.fillStyle = `rgba(15, 23, 42, ${(0.32 * sh).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 2, deb.w * 0.55 * sh, deb.h * 0.35 * sh, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Tumbling 3D piece
+        ctx.translate(0, -(deb.z || 0));
+        ctx.rotate(deb.rot || 0);
+        ctx.fillStyle = deb.color;
+        ctx.strokeStyle = deb.stroke;
+        ctx.lineWidth = 1;
+        ctx.fillRect(-deb.w * 0.5, -deb.h * 0.5, deb.w, deb.h);
+        ctx.strokeRect(-deb.w * 0.5, -deb.h * 0.5, deb.w, deb.h);
+        ctx.restore();
+      }
+    }
     for (const cp of this.cropPlots) {
       const cx = wrapDX(game.cam.x, cp.x);
       if (Math.abs(cx) > viewHalfW + 120) continue;
@@ -3499,7 +3573,9 @@ spawnSoundWave(game, x, y, maxR = 115, label = '🔊 Sound Wave') {
     // 2. Push every grounded human (villagers & rivals) cleanly outside every solid building footprint
     const allUnits = [...(game.villagers || []), ...(game.enemies || [])];
     for (const u of allUnits) {
-      if (!u || u._isSleeping || u._isCapturedPrisoner || u.skySoar || (u.z || 0) > 22) continue;
+      if (!u) continue;
+      if ((u._wallSlamCd || 0) > 0) u._wallSlamCd = Math.max(0, u._wallSlamCd - dt);
+      if (u._isSleeping || u._isCapturedPrisoner || u.skySoar || (u.z || 0) > 22) continue;
       const uRad = u.radius || (u.isBoss ? 22 : 10);
       const candidates = game.spatialGrid ? game.spatialGrid.query(u.x, u.y, 96) : game.buildings;
       for (const b of candidates) {
@@ -3523,6 +3599,27 @@ spawnSoundWave(game, x, y, maxR = 115, label = '🔊 Sound Wave') {
           if (vn < 0) {
             u.vx = (u.vx || 0) - vn * nx;
             u.vy = (u.vy || 0) - vn * ny;
+          }
+          // Rigid-body Wall-Slam physics when knocked back violently into solid masonry!
+          const kn = -((u.kx || 0) * nx + (u.ky || 0) * ny);
+          if (kn > 85) {
+            const restitution = 0.45;
+            u.kx = (u.kx || 0) + (1 + restitution) * kn * nx;
+            u.ky = (u.ky || 0) + (1 + restitution) * kn * ny;
+            b._hitShake = Math.max(b._hitShake || 0, 0.38);
+            game._physicsEngine?.spawnWallSlamImpact(u.x, u.y, nx, ny, kn);
+            if (!u.invincible && (u.hp ?? 0) > 0 && !(u._wallSlamCd > 0)) {
+              const slamDmg = Math.min(32, Math.max(6, Math.round((kn - 70) * 0.14)));
+              u.hp = Math.max(0, u.hp - slamDmg);
+              u.hitFlash = 0.2;
+              u._wallSlamCd = 0.65;
+              u._consequenceTag = `🧱 Wall Slam (-${slamDmg} HP)!`;
+              u._consequenceTimer = Math.max(u._consequenceTimer || 0, 2.2);
+              if (u.hp <= 0 && typeof game.handleUnitDeath === 'function') {
+                const isE = Array.isArray(game.enemies) && game.enemies.includes(u);
+                game.handleUnitDeath(u, `Slammed into ${b.name || 'stone wall'}`, null, isE);
+              }
+            }
           }
         }
       }
@@ -4688,6 +4785,36 @@ stepWorldOrderAndLifecycle(game, dt) {
     for (let i = this.collapsingStructures.length - 1; i >= 0; i--) {
       this.collapsingStructures[i].life -= dt;
       if (this.collapsingStructures[i].life <= 0) this.collapsingStructures.splice(i, 1);
+    }
+    if (Array.isArray(this.collapseDebris)) {
+      const debDt = Math.min(0.05, Math.max(0.001, dt));
+      for (let i = this.collapseDebris.length - 1; i >= 0; i--) {
+        const deb = this.collapseDebris[i];
+        deb.life -= dt;
+        if (deb.life <= 0) {
+          this.collapseDebris.splice(i, 1);
+          continue;
+        }
+        deb.x = wrapX(deb.x + deb.vx * debDt);
+        deb.y = Math.max(1320, Math.min(WORLD_H - 160, deb.y + deb.vy * debDt));
+        deb.vz -= 520 * debDt;
+        deb.z += deb.vz * debDt;
+        deb.rot += deb.vrot * debDt;
+        if (deb.z <= 0) {
+          deb.z = 0;
+          if (deb.vz < -42) {
+            deb.vz = Math.abs(deb.vz) * 0.36;
+            deb.vx *= 0.58;
+            deb.vy *= 0.58;
+            deb.vrot *= 0.52;
+          } else {
+            deb.vz = 0;
+            deb.vx *= Math.exp(-9 * debDt);
+            deb.vy *= Math.exp(-9 * debDt);
+            deb.vrot *= Math.exp(-10 * debDt);
+          }
+        }
+      }
     }
     for (let i = this.rubbleRuins.length - 1; i >= 0; i--) {
       this.rubbleRuins[i].life -= dt;
