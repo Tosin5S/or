@@ -9,7 +9,8 @@ const ALL_MODAL_PANELS = [
     'diplomacyPanel',
     'techForgePanel',
     'creatorPanel',
-    'chroniclePanel'
+    'chroniclePanel',
+    'controlsHelpPanel'
 ];
 
 function escapeHtml(val) {
@@ -271,6 +272,7 @@ export const uiMethods = {
             else if (k === 'g') this.toggleGlobeMode();
             else if (k === 'f') this.toggleCameraFollow();
             else if (k === 'l') this.toggleBoxSelectMode();
+            else if (k === '?' || (k === '/' && e.shiftKey)) this.toggleControlsHelpPanel();
             else if (k === '=' || k === '+') this.zoomByStep(1.25);
             else if (k === '-') this.zoomByStep(0.8);
             else if (k === 'escape') {
@@ -1000,6 +1002,25 @@ export const uiMethods = {
         setTxt('advanceAgeBtnText', nextAge ? `Age ${this.ageLevel + 2} (${nextAge.costGold}🪙)` : 'MAX AGE IV');
     },
 
+    toggleControlsHelpPanel() {
+        const panel = document.getElementById('controlsHelpPanel');
+        if (!panel) return;
+        panel.classList.toggle('hidden');
+        if (!panel.classList.contains('hidden')) {
+            hideOtherPanels('controlsHelpPanel');
+        }
+    },
+
+    toggleSandboxDrawer() {
+        this._hudCollapsed = !this._hudCollapsed;
+        const row2 = document.getElementById('sandboxToolbarRow');
+        const row3 = document.getElementById('minimapRadarRow');
+        if (row2) row2.classList.toggle('hidden', this._hudCollapsed);
+        if (row3) row3.classList.toggle('hidden', this._hudCollapsed);
+        const lbl = document.getElementById('drawerToggleText');
+        if (lbl) lbl.textContent = this._hudCollapsed ? 'Show HUD' : 'HUD';
+    },
+
     toggleChroniclePanel() {
         const p = document.getElementById('chroniclePanel');
         if (!p) return;
@@ -1015,16 +1036,57 @@ export const uiMethods = {
         this.renderChronicleBook();
     },
 
+    focusOneRing() {
+        const bearer = typeof this.getRingBearer === 'function' ? this.getRingBearer() : null;
+        this.globeMode = false;
+        this.cam.followSelected = false;
+        this.duelCamActive = false;
+        if (bearer) {
+            this.cam.targetX = bearer.x;
+            this.cam.targetY = bearer.y;
+            if (this.villagers.includes(bearer)) this.selectedIds = [bearer.id];
+            this.updateInspector();
+            this.showBanner('💍', `Focusing Ring-Bearer: ${bearer.name}`);
+        } else if (this.oneRing) {
+            this.cam.targetX = this.oneRing.x;
+            this.cam.targetY = this.oneRing.y;
+            this.showBanner('💍', 'Focusing the unclaimed One Ring on the battlefield!');
+        }
+        this.updateZoomHUD();
+    },
+
     renderChronicleBook() {
         const container = document.getElementById('chronicleEntries');
         if (!container || !this.chronicles) return;
         const key = this.activeChronicleBook || 'ring';
         const entries = this.chronicles[key] || [];
+        let lineageHtml = '';
+        if (key === 'ring' && this.oneRing) {
+            const bearer = typeof this.getRingBearer === 'function' ? this.getRingBearer() : null;
+            const hist = Array.isArray(this.oneRing.history) ? this.oneRing.history.slice(0, 8).reverse() : [];
+            const chips = hist.map(h => `
+                <span class="px-1.5 py-0.5 rounded bg-amber-950/80 border border-amber-500/40 text-amber-200 text-[10px] shrink-0" title="${escapeHtml(h.reason || '')}">
+                    💍 ${escapeHtml(h.name || 'Unknown')} <span class="text-stone-400">Y${Number(h.year ?? 1)}</span>
+                </span>
+            `).join('<span class="text-amber-500/70 text-[10px]">→</span>');
+            const statusChip = bearer
+                ? `<span class="px-1.5 py-0.5 rounded bg-emerald-950/90 border border-emerald-400/60 text-emerald-200 text-[10px] font-bold shrink-0">👑 Active: ${escapeHtml(bearer.name)}</span>`
+                : `<span class="px-1.5 py-0.5 rounded bg-rose-950/90 border border-rose-400/60 text-rose-200 text-[10px] font-bold shrink-0">⚠️ Unclaimed on Field</span>`;
+            lineageHtml = `
+                <div class="bg-stone-950/90 border border-amber-500/40 rounded-lg p-2 mb-1">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-[10px] font-extrabold text-amber-300 tracking-wide">💍 ONE RING LINEAGE CHAIN</span>
+                        <button onclick="game.focusOneRing()" class="ring-btn px-1.5 py-0.5 rounded text-[9px] font-bold text-yellow-200">🎯 Locate Ring</button>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1">${chips ? chips + '<span class="text-amber-500/70 text-[10px]">•</span>' : ''}${statusChip}</div>
+                </div>
+            `;
+        }
         if (entries.length === 0) {
-            container.innerHTML = '<div class="text-stone-400 italic p-2">No chapters inscribed yet in this book...</div>';
+            container.innerHTML = `${lineageHtml}<div class="text-stone-400 italic p-2">No chapters inscribed yet in this book...</div>`;
             return;
         }
-        container.innerHTML = entries.map(e => `
+        container.innerHTML = lineageHtml + entries.map(e => `
             <div class="bg-stone-900/85 border border-stone-700/80 rounded-lg p-2">
                 <div class="flex items-center justify-between text-amber-300 font-bold mb-0.5">
                     <span>📜 ${escapeHtml(e.title)}</span>

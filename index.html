@@ -93,11 +93,17 @@
                         ⬆️ Import
                         <input type="file" accept=".json" onchange="game.importSaveFile(event)" class="hidden" />
                     </label>
+                    <button onclick="game.toggleSandboxDrawer()" class="stone-btn px-2 py-1 rounded-lg text-[10px] font-bold text-amber-200 shrink-0" title="Collapse/Expand Command Toolbar & Radar">
+                        🧰 <span id="drawerToggleText">HUD</span>
+                    </button>
+                    <button onclick="game.toggleControlsHelpPanel()" class="stone-btn px-2 py-1 rounded-lg text-[10px] font-bold text-sky-200 shrink-0" title="Keyboard Shortcuts & Controls (?)">
+                        ❓ Keys
+                    </button>
                 </div>
             </div>
 
             <!-- ROW 2: QUICK COMMANDS, FREE WILL, ECONOMY, CAVERNS, WORLD BOSSES, FORMATIONS, TECH & AI -->
-            <div class="flex items-center justify-between gap-1 hud-interactive">
+            <div id="sandboxToolbarRow" class="flex items-center justify-between gap-1 hud-interactive">
                 <div class="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
                     <button onclick="game.focusHeroT101s()" class="ring-btn px-2 py-0.5 rounded-lg text-[10px] font-bold text-yellow-200 shrink-0">
                         💍 Hero t101s
@@ -151,7 +157,7 @@
             </div>
 
             <!-- ROW 3: LIVE INTERACTIVE CONTINENTAL MINIMAP RADAR BAR -->
-            <div class="flex items-center justify-between gap-2 hud-interactive stone-panel rounded-xl px-2.5 py-1 border border-amber-500/30">
+            <div id="minimapRadarRow" class="flex items-center justify-between gap-2 hud-interactive stone-panel rounded-xl px-2.5 py-1 border border-amber-500/30">
                 <div class="flex items-center gap-1.5 shrink-0">
                     <span class="text-xs">🗺️</span>
                     <span class="text-[10px] font-bold text-amber-200 tribal-font hidden sm:inline">Live Planetary Radar</span>
@@ -160,9 +166,10 @@
                 <canvas id="minimapCanvas" width="420" height="22" class="rounded border border-stone-600/80 cursor-pointer flex-1 max-w-xl bg-stone-950"></canvas>
                 <div class="hidden md:flex items-center gap-2 text-[9px] text-stone-300 shrink-0">
                     <span>🟢 Tribe</span>
-                    <span>🔴 Raiders</span>
+                    <span>🔴 Hostile</span>
+                    <span>🦖 Boss</span>
                     <span>💎 Cavern</span>
-                    <span>💍 t101s</span>
+                    <span>💍 Ring</span>
                 </div>
             </div>
 
@@ -338,6 +345,26 @@
                 <div class="flex items-center gap-1.5 border-t border-stone-700 pt-2">
                     <input id="chronicleCustomInput" type="text" placeholder="Inscribe a legend into this book..." class="flex-1 bg-stone-900/90 border border-stone-600 rounded px-2 py-1 text-[11px] text-amber-100" />
                     <button onclick="game.inscribeCustomChronicle()" class="ring-btn px-2.5 py-1 rounded-lg text-[10px] font-bold text-yellow-100">✍️ Inscribe</button>
+                </div>
+            </div>
+
+            <!-- CONTROLS & HOTKEYS HELP MODAL -->
+            <div id="controlsHelpPanel" class="hidden self-center w-full max-w-xl stone-panel rounded-xl p-3 hud-interactive shadow-2xl border border-sky-400/60">
+                <div class="flex items-center justify-between border-b border-stone-700 pb-1.5 mb-2">
+                    <div class="tribal-font text-xs font-extrabold text-sky-300">❓ CONTROLS &amp; KEYBOARD SHORTCUTS</div>
+                    <button onclick="game.toggleControlsHelpPanel()" class="stone-btn px-2 py-0.5 rounded text-[10px] font-bold text-rose-300">✖ Close</button>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5 text-[10px] text-stone-200">
+                    <div><span class="font-mono text-amber-300">WASD / Arrows</span> — Pan Camera (+Shift 2×)</div>
+                    <div><span class="font-mono text-amber-300">1 – 6</span> — Jump to Continent 1–6</div>
+                    <div><span class="font-mono text-amber-300">P</span> — Pause / Resume Simulation</div>
+                    <div><span class="font-mono text-amber-300">G</span> — Toggle 3D Planetary Globe</div>
+                    <div><span class="font-mono text-amber-300">H</span> — Focus Hero t101s / Ring</div>
+                    <div><span class="font-mono text-amber-300">F</span> — Follow Selected Unit</div>
+                    <div><span class="font-mono text-amber-300">L / Shift+Drag</span> — Box-Lasso Squad Select</div>
+                    <div><span class="font-mono text-amber-300">+ / - / Scroll</span> — Zoom In / Out</div>
+                    <div><span class="font-mono text-amber-300">Right-Click</span> — Move / Attack / Gather Order</div>
+                    <div><span class="font-mono text-amber-300">? / Esc</span> — Toggle Help / Close Panels</div>
                 </div>
             </div>
 

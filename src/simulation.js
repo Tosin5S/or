@@ -851,7 +851,7 @@ export class PrehistoricPlanetaryGame {
         this.parryRings.push({ x: hero.x, y: hero.y, radius: 12, maxRadius: 280, color: '#f43f5e', life: 0.75 });
         let captured = 0;
         this.enemies.forEach(e => {
-            if (e.controlledByRing) return;
+            if (!this.isEnemyHostileToPlayer(e)) return;
             if (wrappedDist(hero.x, hero.y, e.x, e.y) < 340) {
                 if (this.ringControlSpareMode && !e.isBoss) {
                     e.controlledByRing = true;
@@ -860,6 +860,7 @@ export class PrehistoricPlanetaryGame {
                 } else {
                     e.hp -= 140;
                     e.hitFlash = 0.25;
+                    if (e.hp <= 0) this.recordUnitKill(hero, e, `Vanquished by ${hero.name}'s One Ring Dominion`, true);
                 }
             }
         });
@@ -945,7 +946,7 @@ export class PrehistoricPlanetaryGame {
         this.showBanner('🏹', `Synchronized Sky-Volley loosed ${archers.length} Parabolic Feathered Arrows!`);
     }
 
-    spawnParabolicArrow(shooter, targetX, targetY, arrowKind = 'broadhead', targetEntity = null) {
+    spawnParabolicArrow(shooter, targetX, targetY, arrowKind = 'broadhead', targetEntity = null, overrideDamage = null) {
         const dx = wrapDX(shooter.x, targetX);
         const dy = targetY - shooter.y;
         const dist = Math.max(40, Math.hypot(dx, dy));
@@ -961,12 +962,16 @@ export class PrehistoricPlanetaryGame {
         const vy = dy / flightTime;
         const vz = (z1 - z0 + 0.5 * gravity * flightTime * flightTime) / flightTime;
         const isEnemyShot = Boolean(shooter.aiOwnerId || (Array.isArray(this.enemies) && this.enemies.includes(shooter)));
+        const finalDamage = typeof overrideDamage === 'number' && Number.isFinite(overrideDamage)
+            ? overrideDamage
+            : (shooter.attack || 18) * (arrowKind === 'phoenix' ? 1.45 : 1.15);
         this.projectiles.push({
             isArrow: true,
             kind: arrowKind,
             arrowKind,
             owner: isEnemyShot ? 'enemy' : 'player',
             shooterId: shooter.id || null,
+            shooterName: shooter.name || null,
             startX: shooter.x,
             startY: shooter.y,
             startElev,
@@ -985,7 +990,7 @@ export class PrehistoricPlanetaryGame {
             progress: 0,
             speed: 1 / flightTime,
             arcHeight: Math.min(165, Math.max(48, dist * 0.34)),
-            damage: (shooter.attack || 18) * (arrowKind === 'phoenix' ? 1.45 : 1.15),
+            damage: finalDamage,
             angle: Math.atan2(vy - vz, vx),
             trail: []
         });
@@ -1233,10 +1238,12 @@ export class PrehistoricPlanetaryGame {
                     life: 0.55
                 });
             }
+            const casterUnit = targets[0] || u;
             this.enemies.forEach(e => {
-                if (!e.controlledByRing && wrappedDist(tx, ty, e.x, e.y) < 195) {
+                if (this.isEnemyHostileToPlayer(e) && wrappedDist(tx, ty, e.x, e.y) < 195) {
                     e.hp -= magicDmg;
                     e.hitFlash = 0.25;
+                    if (e.hp <= 0) this.recordUnitKill(casterUnit, e, `Blasted by ${bp.name}`, true);
                 }
             });
             this.villagers.forEach(v => {
@@ -1373,6 +1380,8 @@ export class PrehistoricPlanetaryGame {
             tribe: tribeName,
             cont: this.getContinentAt(founderX).id,
             stance: founder.anger > 65 ? 'hostile' : 'allied',
+            relationScore: founder.anger > 65 ? -45 : 55,
+            diplomacyReason: founder.anger > 65 ? 'Broke away in rebellion' : 'Friendly sister-tribe founded by citizen',
             color,
             icon,
             x: founderX,
@@ -1420,7 +1429,7 @@ export class PrehistoricPlanetaryGame {
         founder.tribeName = tribeName;
         founder.tribeColor = color;
         founder.x = founderX;
-        founder.y = founderY + 38;
+        founder.y = clampDryLandY(founderY + 38, 1520, 2580);
         founder.joy = 98;
         founder.ambition = 100;
         founder.anger = 0;
@@ -1438,7 +1447,7 @@ export class PrehistoricPlanetaryGame {
             f.tribeName = tribeName;
             f.tribeColor = color;
             f.targetX = wrapX(founderX + (idx === 0 ? -42 : 42));
-            f.targetY = founderY + 40;
+            f.targetY = clampDryLandY(founderY + 40, 1520, 2580);
             f.mindDesire = `${icon} Joined ${tribeName}`;
             f.thoughtBubble = `🏕️ Joining ${founder.name}'s Tribe!`;
             f.thoughtTimer = 4.2;
@@ -1779,7 +1788,7 @@ export class PrehistoricPlanetaryGame {
                 if (sandboxChoice < 0.25 && u.walletGold >= 55 && this.buildings.length < 75) {
                     u.walletGold -= 30;
                     const hx = wrapX(u.x + (Math.random() - 0.5) * 80);
-                    const hy = Math.max(1450, Math.min(2620, u.y + (Math.random() - 0.5) * 65));
+                    const hy = clampDryLandY(u.y + (Math.random() - 0.5) * 65, 1450, 2620);
                     this.buildings.push({
                         id: this.nextId++,
                         type: 'hut',
@@ -1842,12 +1851,12 @@ export class PrehistoricPlanetaryGame {
             }
         }
 
-        // 1. Check nearby hostile raiders first
+        // 1. Check nearby hostile raiders first (respecting diplomatic stances)
         let nearEnemy = null;
         let bestD = 320;
         for (let i = 0; i < this.enemies.length; i++) {
             const e = this.enemies[i];
-            if (e.controlledByRing) continue;
+            if (!this.isEnemyHostileToPlayer(e) || e.hp <= 0) continue;
             const d = wrappedDist(u.x, u.y, e.x, e.y);
             if (d < bestD) {
                 bestD = d;
@@ -1880,7 +1889,9 @@ export class PrehistoricPlanetaryGame {
         // 3. Wealthy Citizen (>85 Gold) -> Upgrade Personal Gear or Build Villa
         if (u.walletGold >= 85 && u.gearLevel < 5) {
             u.walletGold -= 40;
+            u.personalGold = u.walletGold;
             u.gearLevel++;
+            u.personalGearLevel = u.gearLevel;
             u.attack += 6;
             u.maxHp += 25;
             u.hp = u.maxHp;
@@ -1897,7 +1908,8 @@ export class PrehistoricPlanetaryGame {
                 u.targetX = friend.x + 22;
                 u.targetY = friend.y;
                 u.socialNeed = 10;
-                if (!u.partnerName && Math.random() < 0.25) {
+                const bothEligibleAdults = !u.isShadowClone && !friend.isShadowClone && (u.age ?? 20) >= 18 && (friend.age ?? 20) >= 18;
+                if (bothEligibleAdults && !u.partnerName && Math.random() < 0.25) {
                     u.partnerName = friend.name;
                     u.mindDesire = `❤️ Bonded with ${friend.name}`;
                     u.thoughtBubble = `❤️ Family with ${friend.name}!`;
@@ -1924,6 +1936,37 @@ export class PrehistoricPlanetaryGame {
         u.targetY = Math.max(1420, Math.min(2680, u.y + (Math.random() - 0.5) * 140));
     }
 
+    isEnemyHostileToPlayer(e) {
+        if (!e || e.controlledByRing) return false;
+        if (e.isBoss || !e.aiOwnerId) return true;
+        const ai = this.aiPlayers.find(a => a && a.id === e.aiOwnerId);
+        if (!ai) return true;
+        return ai.stance === 'hostile';
+    }
+
+    recordUnitKill(killer, victim, cause, isEnemyVictim = true) {
+        if (!victim || victim._deadHandled) return;
+        victim.hp = 0;
+        if (killer) {
+            killer.kills = (killer.kills || 0) + 1;
+            if (isEnemyVictim) {
+                const bounty = victim.isBoss ? 180 : 16;
+                killer.walletGold = (killer.walletGold || 0) + bounty;
+                killer.personalGold = killer.walletGold;
+                this.resources.gold += Math.round(bounty * 0.5);
+                if (victim.isBoss) {
+                    this.housedRelics++;
+                    this.showBanner('🏆', `${killer.name} slew ${victim.name} & claimed an Ancient Relic (+${bounty}🪙)!`);
+                    this.addChronicle('heroes', `${killer.name} Slew ${victim.name}`, `At age ${Math.floor(killer.age || 20)}, ${killer.name} vanquished the mighty ${victim.name} in single combat (Total kills: ${killer.kills}).`);
+                } else if (killer.kills === 5 || killer.kills === 15) {
+                    this.addChronicle('heroes', `Legend of ${killer.name}`, `${killer.name} (${killer.tribeName || 'Aethelgard'}) has felled ${killer.kills} foes in battle, earning renown across the continents.`);
+                }
+            }
+        }
+        this.handleUnitDeath(victim, cause || (killer ? `Slain by ${killer.name}` : 'Slain in combat'), killer || null, isEnemyVictim);
+        this.updateHUD();
+    }
+
     performUnitAttack(u, target) {
         if (!target || target.hp <= 0) return;
         u.attackCooldown = u.lightningSpeed ? 0.24 : 0.68;
@@ -1942,7 +1985,7 @@ export class PrehistoricPlanetaryGame {
 
         if (u.fightingStyle === 'archery') {
             const kind = u.comboStep === 2 ? 'phoenix' : (u.comboStep === 1 ? 'gale' : 'broadhead');
-            this.spawnParabolicArrow(u, target.x, target.y, kind, target);
+            this.spawnParabolicArrow(u, target.x, target.y, kind, target, dmg);
             this.sfx.play('bow');
             return;
         }
@@ -1990,19 +2033,7 @@ export class PrehistoricPlanetaryGame {
         this.applyKnockback(target, u.x, u.y, kbForce);
 
         if (target.hp <= 0) {
-            u.kills = (u.kills || 0) + 1;
-            const bounty = target.isBoss ? 180 : 16;
-            u.walletGold = (u.walletGold || 0) + bounty;
-            this.resources.gold += Math.round(bounty * 0.5);
-            if (target.isBoss) {
-                this.housedRelics++;
-                this.showBanner('🏆', `${u.name} slew ${target.name} & claimed an Ancient Relic (+${bounty}🪙)!`);
-                this.addChronicle('heroes', `${u.name} Slew ${target.name}`, `At age ${Math.floor(u.age || 20)}, ${u.name} vanquished the mighty ${target.name} in single combat (Total kills: ${u.kills}).`);
-            } else if (u.kills === 5 || u.kills === 15) {
-                this.addChronicle('heroes', `Legend of ${u.name}`, `${u.name} (${u.tribeName || 'Aethelgard'}) has felled ${u.kills} foes in battle, earning renown across the continents.`);
-            }
-            this.handleUnitDeath(target, `Slain by ${u.name}`, u, true);
-            this.updateHUD();
+            this.recordUnitKill(u, target, `Slain by ${u.name}`, true);
         }
     }
 
@@ -2423,6 +2454,7 @@ export class PrehistoricPlanetaryGame {
             const b = this.buildings[i];
             if (b.progress !== undefined && b.progress < 1.0) {
                 b.progress = Math.min(1.0, b.progress + dt * 0.22);
+                b.constructionProgress = b.progress;
                 if (b.progress >= 1.0 && !b._completedBanner) {
                     b._completedBanner = true;
                     this.spawnFloatText(b.x, b.y - 45, `${b.icon} ${b.name} Complete!`, '#4ade80');
@@ -2480,13 +2512,23 @@ export class PrehistoricPlanetaryGame {
         if (this.generationalBirthTimer <= 0) {
             this.generationalBirthTimer = 14.0;
             if (this.villagers.length < this.maxBrowserAgents) {
-                const parent = this.villagers.find(v => !v.isT101s && v.partnerName && (v.walletGold || 0) >= 36);
+                const eligibleParents = this.villagers.filter(
+                    v => !v.isT101s && !v.isShadowClone && (v.age ?? 20) >= 18 && v.partnerName && (v.walletGold || 0) >= 36
+                );
+                const parent = eligibleParents.length > 0
+                    ? eligibleParents[(this._birthCursor = ((this._birthCursor || 0) + 1) % eligibleParents.length)]
+                    : null;
                 if (parent) {
                     parent.walletGold -= 14;
-                    const heir = this.createVillager(parent.x + 16, parent.y + 12, `${parent.name.split('-')[0]} Jr`, false);
+                    parent.personalGold = parent.walletGold;
+                    const heir = this.createVillager(parent.x + 16, clampDryLandY(parent.y + 12, 1450, 2800), `${parent.name.split('-')[0]} Jr`, false);
                     heir.fightingStyle = parent.fightingStyle;
                     heir.bender = parent.bender;
+                    heir.tribeId = parent.tribeId || 'player';
+                    heir.tribeName = parent.tribeName || 'Aethelgard Empire';
+                    heir.tribeColor = parent.tribeColor || '#0f766e';
                     heir.walletGold = 25;
+                    heir.personalGold = 25;
                     heir.age = 0;
                     heir.childScale = 0.55;
                     heir.mindDesire = `👶 Apprentice Heir of ${parent.name}`;
@@ -2682,28 +2724,38 @@ export class PrehistoricPlanetaryGame {
                 }
             }
             if (!e.controlledByRing && this.villagers.length > 0) {
+                const hostileToPlayer = this.isEnemyHostileToPlayer(e);
+                const ownerAi = e.aiOwnerId ? this.aiPlayers.find(a => a && a.id === e.aiOwnerId) : null;
+                const isAlliedGuard = Boolean(ownerAi && (ownerAi.stance === 'allied' || ownerAi.stance === 'vassal'));
+                const blizzardMult = this.weatherMode === 3 ? 0.8 : 1.0;
                 let nearest = null;
                 let nearestIsEnemy = false;
                 let bestD = 360;
                 const ringSeekRange = e.ringCrusader ? 999999 : 650;
-                if (friendlyRingBearer && friendlyRingBearer.hp > 0 && wrappedDist(e.x, e.y, friendlyRingBearer.x, friendlyRingBearer.y) < ringSeekRange) {
+                if (hostileToPlayer && friendlyRingBearer && friendlyRingBearer.hp > 0 && wrappedDist(e.x, e.y, friendlyRingBearer.x, friendlyRingBearer.y) < ringSeekRange) {
                     nearest = friendlyRingBearer;
                     bestD = wrappedDist(e.x, e.y, friendlyRingBearer.x, friendlyRingBearer.y);
                 } else {
-                    for (let j = 0; j < this.villagers.length; j++) {
-                        const v = this.villagers[j];
-                        if (v.hp <= 0) continue;
-                        const d = wrappedDist(e.x, e.y, v.x, v.y);
-                        if (d < bestD) { bestD = d; nearest = v; }
+                    if (hostileToPlayer) {
+                        for (let j = 0; j < this.villagers.length; j++) {
+                            const v = this.villagers[j];
+                            if (v.hp <= 0) continue;
+                            const d = wrappedDist(e.x, e.y, v.x, v.y);
+                            if (d < bestD) { bestD = d; nearest = v; }
+                        }
                     }
-                    // Rival Kingdoms can also wage war on each other!
+                    // Rival Kingdoms can wage war on each other, and Allied/Vassal guards defend against Hostile raiders!
                     if (!nearest && e.aiOwnerId) {
                         for (let j = 0; j < this.enemies.length; j++) {
                             const other = this.enemies[j];
-                            if (other !== e && other.hp > 0 && other.aiOwnerId && other.aiOwnerId !== e.aiOwnerId && !other.controlledByRing) {
-                                const d = wrappedDist(e.x, e.y, other.x, other.y);
-                                if (d < bestD) { bestD = d; nearest = other; nearestIsEnemy = true; }
+                            if (other === e || other.hp <= 0 || other.controlledByRing) continue;
+                            if (isAlliedGuard) {
+                                if (!this.isEnemyHostileToPlayer(other)) continue;
+                            } else if (!other.aiOwnerId || other.aiOwnerId === e.aiOwnerId) {
+                                continue;
                             }
+                            const d = wrappedDist(e.x, e.y, other.x, other.y);
+                            if (d < bestD) { bestD = d; nearest = other; nearestIsEnemy = true; }
                         }
                     }
                 }
@@ -2716,7 +2768,7 @@ export class PrehistoricPlanetaryGame {
                         e.vx = 0;
                         e.vy = 0;
                     } else if (bestD > eRange) {
-                        const spd = ((e.hasOneRing ? 145 : (e.speed || 85))) * enemyTimeScale * eTerrMult;
+                        const spd = ((e.hasOneRing ? 145 : (e.speed || 85))) * enemyTimeScale * eTerrMult * blizzardMult;
                         const steered = this.computeSteeredVelocity(e, nearest.x, nearest.y, spd);
                         e.vx = steered.vx;
                         e.vy = steered.vy;
@@ -2730,6 +2782,7 @@ export class PrehistoricPlanetaryGame {
                     } else if ((e.attackCooldown || 0) <= 0) {
                         e.vx = 0;
                         e.vy = 0;
+                        e.swingAnim = 0.45;
                         e.attackCooldown = e.hasOneRing ? 0.65 : (e.fightingStyle === 'archery' ? 1.4 : 1.1);
                         const edmg = e.attack || 12;
                         if (e.fightingStyle === 'archery') {
@@ -2761,10 +2814,10 @@ export class PrehistoricPlanetaryGame {
             if (b.owner === 'player' && (b.type === 'tower' || b.type === 'town_center' || b.type === 'gatehouse')) {
                 b.shootTimer = (b.shootTimer || 0) - dt;
                 if (b.shootTimer <= 0) {
-                    const target = this.enemies.find(e => !e.controlledByRing && wrappedDist(b.x, b.y, e.x, e.y) < 340);
+                    const target = this.enemies.find(e => this.isEnemyHostileToPlayer(e) && wrappedDist(b.x, b.y, e.x, e.y) < 340);
                     if (target) {
                         b.shootTimer = 1.65;
-                        this.spawnParabolicArrow({ id: b.id, x: b.x, y: b.y - 24, attack: 22 }, target.x, target.y, 'broadhead', target);
+                        this.spawnParabolicArrow({ id: b.id, name: b.name, x: b.x, y: b.y - 24, attack: 22 }, target.x, target.y, 'broadhead', target);
                     }
                 }
             }
@@ -2774,10 +2827,10 @@ export class PrehistoricPlanetaryGame {
             const s = this.siegeEngines[i];
             s.shootTimer = (s.shootTimer || 0) - dt;
             if (s.shootTimer <= 0) {
-                const target = this.enemies.find(e => !e.controlledByRing && wrappedDist(s.x, s.y, e.x, e.y) < 420);
+                const target = this.enemies.find(e => this.isEnemyHostileToPlayer(e) && wrappedDist(s.x, s.y, e.x, e.y) < 420);
                 if (target) {
                     s.shootTimer = 3.2;
-                    this.spawnParabolicArrow({ x: s.x, y: s.y - 18, attack: 55 }, target.x, target.y, 'phoenix', target);
+                    this.spawnParabolicArrow({ id: s.id, name: 'Siege Engine', x: s.x, y: s.y - 18, attack: 55 }, target.x, target.y, 'phoenix', target);
                 }
             }
         }
@@ -2787,10 +2840,10 @@ export class PrehistoricPlanetaryGame {
             g.x = wrapX(g.x + g.vx * dt);
             g.shootTimer = (g.shootTimer || 0) - dt;
             if (g.shootTimer <= 0) {
-                const target = this.enemies.find(e => !e.controlledByRing && wrappedDist(g.x, g.y, e.x, e.y) < 360);
+                const target = this.enemies.find(e => this.isEnemyHostileToPlayer(e) && wrappedDist(g.x, g.y, e.x, e.y) < 360);
                 if (target) {
                     g.shootTimer = 2.4;
-                    this.spawnParabolicArrow({ x: g.x, y: g.y - 12, attack: 38 }, target.x, target.y, 'phoenix', target);
+                    this.spawnParabolicArrow({ id: g.id, name: 'War Galley', x: g.x, y: g.y - 12, attack: 38 }, target.x, target.y, 'phoenix', target);
                 }
             }
         }
@@ -2858,6 +2911,8 @@ export class PrehistoricPlanetaryGame {
                 // The One Ring tempts ambitious neutral Kingdoms into declaring Ring-Wars!
                 if (ai.stance === 'neutral' && ai.gold >= 340 && (this.oneRing.dropped || Math.random() < 0.25)) {
                     ai.stance = 'hostile';
+                    ai.relationScore = Math.min(ai.relationScore ?? 0, -50);
+                    ai.diplomacyReason = 'Declared Ring-War for World Dominion';
                     ai.warGoal = 'Seize the One Ring';
                     this.addChronicle('empires', `${ai.tribe} Declares a Ring-War!`, `Tempted by the One Ring, ${ai.name} of ${ai.tribe} declared war to seize the Ring and rule the world!`);
                     this.showBanner('⚔️', `${ai.tribe} has declared a Ring-War for World Dominion!`);
@@ -2872,7 +2927,7 @@ export class PrehistoricPlanetaryGame {
                     this.resources.gold += 30;
                     this.updateHUD();
                 } else if (ai.stance === 'hostile' && this.enemies.length < 44) {
-                    const raider = this.createEnemyRaider(ai.x + (Math.random() - 0.5) * 90, ai.y + 60, `${ai.tribe} Raider`, false, ai.id);
+                    const raider = this.createEnemyRaider(ai.x + (Math.random() - 0.5) * 90, clampDryLandY(ai.y + 60, 1520, 2850), `${ai.tribe} Raider`, false, ai.id);
                     raider.attack += (ai.ageLevel || 1) * 5;
                     raider.maxHp += (ai.ageLevel || 1) * 45;
                     raider.hp = raider.maxHp;
@@ -3035,7 +3090,7 @@ export class PrehistoricPlanetaryGame {
                     } else if (!obj._isBuilding && obj.hp > 0 && relGroundZ < 30) {
                         const isFoe = p.owner === 'enemy'
                             ? this.villagers.includes(obj)
-                            : (this.enemies.includes(obj) && !obj.controlledByRing);
+                            : (this.enemies.includes(obj) && this.isEnemyHostileToPlayer(obj));
                         if (isFoe && wrappedDist(p.x, p.y, obj.x, obj.y) < (obj.isBoss ? 28 : 18)) {
                             hitUnit = obj;
                             impacted = true;
@@ -3051,24 +3106,30 @@ export class PrehistoricPlanetaryGame {
                 const impactY = p.y;
                 const isSplash = p.kind === 'phoenix' || p.arrowKind === 'phoenix';
                 const hitRadius = isSplash ? 95 : 42;
+                const shooterUnit = p.shooterId
+                    ? (p.owner === 'enemy' ? this.enemies : this.villagers).find(u => u.id === p.shooterId)
+                    : null;
+                const arrowCause = `Struck down by ${p.shooterName || (shooterUnit ? shooterUnit.name : 'Arrow Volley')}`;
                 if (isSplash) {
                     this.parryRings.push({ x: impactX, y: impactY, radius: 10, maxRadius: 95, color: '#fb923c', life: 0.35 });
                     const victims = p.owner === 'enemy' ? this.villagers : this.enemies;
                     for (let j = 0; j < victims.length; j++) {
                         const e = victims[j];
-                        if (p.owner !== 'enemy' && e.controlledByRing) continue;
+                        if (p.owner !== 'enemy' && !this.isEnemyHostileToPlayer(e)) continue;
                         if (e.hp > 0 && !e.invincible && wrappedDist(impactX, impactY, e.x, e.y) <= hitRadius) {
                             e.hp -= p.damage;
                             e.hitFlash = 0.18;
                             this.applyKnockback(e, impactX, impactY, 170);
+                            if (e.hp <= 0) this.recordUnitKill(shooterUnit, e, arrowCause, p.owner !== 'enemy');
                         }
                     }
                 } else {
-                    const victim = hitUnit || (p.targetEntity && p.targetEntity.hp > 0 && !(p.owner !== 'enemy' && p.targetEntity.controlledByRing) && wrappedDist(impactX, impactY, p.targetEntity.x, p.targetEntity.y) <= hitRadius ? p.targetEntity : null);
+                    const victim = hitUnit || (p.targetEntity && p.targetEntity.hp > 0 && !(p.owner !== 'enemy' && !this.isEnemyHostileToPlayer(p.targetEntity)) && wrappedDist(impactX, impactY, p.targetEntity.x, p.targetEntity.y) <= hitRadius ? p.targetEntity : null);
                     if (victim && !victim.invincible) {
                         victim.hp -= p.damage;
                         victim.hitFlash = 0.18;
                         this.applyKnockback(victim, p.startX, p.startY, 95);
+                        if (victim.hp <= 0) this.recordUnitKill(shooterUnit, victim, arrowCause, p.owner !== 'enemy');
                     }
                 }
                 this.embeddedArrows.push({
@@ -3087,11 +3148,13 @@ export class PrehistoricPlanetaryGame {
             m.progress += dt * 1.35;
             if (m.progress >= 1) {
                 this.parryRings.push({ x: m.targetX, y: m.targetY, radius: 14, maxRadius: 185, color: '#f97316', life: 0.65 });
+                const meteorCaster = this.getSelectedUnit() || this.getRingBearer();
                 this.enemies.forEach(e => {
-                    if (!e.controlledByRing && wrappedDist(e.x, e.y, m.targetX, m.targetY) < 185) {
+                    if (this.isEnemyHostileToPlayer(e) && wrappedDist(e.x, e.y, m.targetX, m.targetY) < 185) {
                         e.hp -= 240;
                         e.hitFlash = 0.25;
                         this.applyKnockback(e, m.targetX, m.targetY, 340);
+                        if (e.hp <= 0) this.recordUnitKill(meteorCaster, e, 'Obliterated by Meteor Drop', true);
                     }
                 });
                 this.fallingMeteors.splice(i, 1);

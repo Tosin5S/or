@@ -77,32 +77,34 @@ export const rendererMethods = {
             ctx.fillRect(drawX + cw - 90, 1714 - this.cam.y, 180, WORLD_H - 1714);
             ctx.restore();
     
-            // Earth Surface Terrain Grid: 71% Ocean / 29% Land (Forest 31%, Grassland 26%, Desert 19%, Agri/Urban 14%, Ice/Tundra 10%, Mountains ~24% overlap)
-            const tCell = this.cam.zoom < 0.22 ? 1200 : (this.cam.zoom < 0.65 ? 520 : 240);
+            // Earth Surface Terrain Grid (skipped when EarthBiomeRenderer handles enhanced terrain)
             const viewHalfH = (this.canvas.height * 0.65) / (this.cam.zoom * this.cam.tiltScale);
             const camInContX = center - dx;
-            const tMinCol = Math.floor(Math.max(cont.xStart, camInContX - viewHalfW) / tCell);
-            const tMaxCol = Math.ceil(Math.min(cont.xEnd, camInContX + viewHalfW) / tCell);
-            const tMinRow = Math.max(Math.ceil(1714 / tCell), Math.floor((this.cam.y - viewHalfH) / tCell));
-            const tMaxRow = Math.ceil(Math.min(WORLD_H - 120, this.cam.y + viewHalfH) / tCell);
-            for (let tr = tMinRow; tr <= tMaxRow; tr++) {
-                for (let tc = tMinCol; tc <= tMaxCol; tc++) {
-                    const wx = tc * tCell + tCell * 0.5;
-                    const wy = tr * tCell + tCell * 0.5;
-                    if (Math.abs(wy - RIVER_Y) < 90) continue;
-                    const terr = getEarthTerrainAt(wx, wy);
-                    const tx = wrapDX(this.cam.x, tc * tCell);
-                    const ty = tr * tCell - this.cam.y;
-                    ctx.fillStyle = terr.color;
-                    ctx.fillRect(tx, ty, tCell + 1, tCell + 1);
-                    if (terr.isMountain && this.cam.zoom >= 0.25) {
-                        ctx.fillStyle = terr.type === 'iceTundra' ? 'rgba(248, 250, 252, 0.55)' : 'rgba(68, 64, 60, 0.48)';
-                        ctx.beginPath();
-                        ctx.moveTo(tx + tCell * 0.18, ty + tCell * 0.82);
-                        ctx.lineTo(tx + tCell * 0.5, ty + tCell * 0.18);
-                        ctx.lineTo(tx + tCell * 0.82, ty + tCell * 0.82);
-                        ctx.closePath();
-                        ctx.fill();
+            if (!this._useEnhancedBiomeRenderer) {
+                const tCell = this.cam.zoom < 0.22 ? 1200 : (this.cam.zoom < 0.65 ? 520 : 240);
+                const tMinCol = Math.floor(Math.max(cont.xStart, camInContX - viewHalfW) / tCell);
+                const tMaxCol = Math.ceil(Math.min(cont.xEnd, camInContX + viewHalfW) / tCell);
+                const tMinRow = Math.max(Math.ceil(1714 / tCell), Math.floor((this.cam.y - viewHalfH) / tCell));
+                const tMaxRow = Math.ceil(Math.min(WORLD_H - 120, this.cam.y + viewHalfH) / tCell);
+                for (let tr = tMinRow; tr <= tMaxRow; tr++) {
+                    for (let tc = tMinCol; tc <= tMaxCol; tc++) {
+                        const wx = tc * tCell + tCell * 0.5;
+                        const wy = tr * tCell + tCell * 0.5;
+                        if (Math.abs(wy - RIVER_Y) < 90) continue;
+                        const terr = getEarthTerrainAt(wx, wy);
+                        const tx = wrapDX(this.cam.x, tc * tCell);
+                        const ty = tr * tCell - this.cam.y;
+                        ctx.fillStyle = terr.color;
+                        ctx.fillRect(tx, ty, tCell + 1, tCell + 1);
+                        if (terr.isMountain && this.cam.zoom >= 0.25) {
+                            ctx.fillStyle = terr.type === 'iceTundra' ? 'rgba(248, 250, 252, 0.55)' : 'rgba(68, 64, 60, 0.48)';
+                            ctx.beginPath();
+                            ctx.moveTo(tx + tCell * 0.18, ty + tCell * 0.82);
+                            ctx.lineTo(tx + tCell * 0.5, ty + tCell * 0.18);
+                            ctx.lineTo(tx + tCell * 0.82, ty + tCell * 0.82);
+                            ctx.closePath();
+                            ctx.fill();
+                        }
                     }
                 }
             }
@@ -1217,6 +1219,13 @@ export const rendererMethods = {
             ctx.strokeRect(3, 3, w - 6, h - 6);
         }
     
+        // Post-entity WorldOrder dusk/night lighting tint so buildings & units are lit coherently
+        const woLight = this._worldOrder?.lightingMode;
+        if (woLight === 'dusk' || woLight === 'night') {
+            ctx.fillStyle = woLight === 'dusk' ? 'rgba(124, 45, 18, 0.18)' : 'rgba(15, 23, 42, 0.34)';
+            ctx.fillRect(0, 0, w, h);
+        }
+
         // Dynamic Planetary Weather Overlay (Monsoon, Volcanic Ash, Blizzard, Ring Eclipse)
         if (this.weatherMode > 0) {
             if (this.weatherMode === 4) {
@@ -1425,25 +1434,50 @@ export const rendererMethods = {
             mctx.fillRect(mx, my, 2, 2);
         }
     
-        mctx.fillStyle = '#f43f5e';
         for (let i = 0; i < this.enemies.length; i++) {
             const e = this.enemies[i];
+            if (e.hp <= 0) continue;
             const mx = (e.x / WORLD_W) * mw;
             const my = mapY(e.y);
-            mctx.fillRect(mx, my, 2.5, 2.5);
+            if (e.isBoss) {
+                mctx.fillStyle = '#fb923c';
+                mctx.beginPath();
+                mctx.arc(mx, my, 3.0, 0, Math.PI * 2);
+                mctx.fill();
+            } else {
+                const hostile = typeof this.isEnemyHostileToPlayer === 'function' ? this.isEnemyHostileToPlayer(e) : true;
+                mctx.fillStyle = e.controlledByRing ? '#c084fc' : (hostile ? '#f43f5e' : '#38bdf8');
+                mctx.fillRect(mx, my, 2.5, 2.5);
+            }
         }
     
-        const hero = this.villagers.find(v => v.isT101s);
-        if (hero) {
+        const bearer = typeof this.getRingBearer === 'function' ? this.getRingBearer() : null;
+        const ringX = bearer ? bearer.x : (this.oneRing?.dropped ? this.oneRing.x : null);
+        const ringY = bearer ? bearer.y : (this.oneRing?.dropped ? this.oneRing.y : null);
+        if (ringX !== null && ringY !== null) {
+            const rx = (ringX / WORLD_W) * mw;
+            const ry = mapY(ringY);
             mctx.fillStyle = '#fde047';
             mctx.beginPath();
-            mctx.arc((hero.x / WORLD_W) * mw, mapY(hero.y), 3.5, 0, Math.PI * 2);
+            mctx.arc(rx, ry, 3.2, 0, Math.PI * 2);
             mctx.fill();
+            mctx.strokeStyle = '#ffffff';
+            mctx.lineWidth = 1.0;
+            mctx.beginPath();
+            mctx.arc(rx, ry, 4.8, 0, Math.PI * 2);
+            mctx.stroke();
         }
     
         const camX = (this.cam.x / WORLD_W) * mw;
+        const viewW = Math.max(8, Math.min(mw, (this.canvas.width / Math.max(0.05, this.cam.zoom) / WORLD_W) * mw));
+        const halfV = viewW * 0.5;
         mctx.strokeStyle = '#ffffff';
         mctx.lineWidth = 1.2;
-        mctx.strokeRect(camX - 10, 1, 20, mh - 2);
+        mctx.strokeRect(camX - halfV, 1, viewW, mh - 2);
+        if (camX - halfV < 0) {
+            mctx.strokeRect(camX - halfV + mw, 1, viewW, mh - 2);
+        } else if (camX + halfV > mw) {
+            mctx.strokeRect(camX - halfV - mw, 1, viewW, mh - 2);
+        }
     }
 };
