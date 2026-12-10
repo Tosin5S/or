@@ -2,6 +2,7 @@ import {
   WORLD_W,
   WORLD_H,
   RIVER_Y,
+  getEarthTerrainAt,
   getTerrainSlopeAt,
   wrapX,
   wrapDX,
@@ -14,18 +15,32 @@ export class SovereignPhysicsEngine {
     this.restitution = 0.34;
     this.camShakeX = 0;
     this.camShakeY = 0;
+    this.camShakeVx = 0;
+    this.camShakeVy = 0;
     this.camShakeIntensity = 0;
+    this.camZoomPunch = 0;
+    this.camZoomPunchVel = 0;
     this.dustRings = [];
-      this.seismicWaves = [];
-      this.rockDebris = [];
+    this.seismicWaves = [];
+    this.rockDebris = [];
     this.stoneSpires = [];
+    this.leafParticles = [];
+    this.footprints = [];
+    this.footstepPuffs = [];
+    this.airVortices = [];
+    this.earthBoulders = [];
+    this.smokePuffs = [];
+    this.groundDecals = [];
+    this.waterStreams = [];
+    this.iceShards = [];
+    this.chainLightningArcs = [];
   }
 
   getUnitMass(u) {
     if (!u) return 1.0;
     if (u.isBoss) return 10.0;
     if (u.isT101s) return 3.5;
-      if (u.bender === 'earth') return 2.3;
+    if (u.bender === 'earth') return 2.3;
     if (u.isWraith) return 2.8;
     if (u.fightingStyle === 'juggernaut') return 2.4;
     if (u.fightingStyle === 'phalanx') return 1.9;
@@ -34,7 +49,201 @@ export class SovereignPhysicsEngine {
   }
 
   addCameraShake(amount = 6) {
-    this.camShakeIntensity = Math.min(18, this.camShakeIntensity + amount);
+    this.addDirectionalShake(amount, 0, 0, 0);
+  }
+
+  addDirectionalShake(amount = 6, dirX = 0, dirY = 0, zoomPunch = 0) {
+    const clamped = Math.min(18, Math.max(0, amount));
+    this.camShakeIntensity = Math.min(18, this.camShakeIntensity + clamped);
+    const len = Math.hypot(dirX, dirY);
+    const ang = len > 0.01 ? Math.atan2(dirY, dirX) : Math.random() * Math.PI * 2;
+    this.camShakeVx += Math.cos(ang) * clamped * 28;
+    this.camShakeVy += Math.sin(ang) * clamped * 28;
+    if (zoomPunch) {
+      this.camZoomPunch = Math.max(-0.04, Math.min(0.08, this.camZoomPunch + zoomPunch));
+    }
+  }
+
+  spawnWallSlamImpact(x, y, nx = 0, ny = 1, speed = 160) {
+    this.spawnLandingDust(x, y, Math.min(2.2, speed / 110), 'rgba(214, 211, 209, 0.65)');
+    const count = Math.min(10, Math.max(4, Math.round(speed / 35)));
+    for (let i = 0; i < count; i++) {
+      if (this.rockDebris.length > 90) this.rockDebris.shift();
+      const spread = (Math.random() - 0.5) * 1.4;
+      const baseAng = Math.atan2(ny, nx) + spread;
+      const spd = 45 + Math.random() * 85;
+      this.rockDebris.push({
+        x: wrapX(x),
+        y,
+        z: 8 + Math.random() * 12,
+        vx: Math.cos(baseAng) * spd,
+        vy: Math.sin(baseAng) * spd * 0.65,
+        vz: 75 + Math.random() * 85,
+        size: 2.5 + Math.random() * 3.5,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 12,
+        life: 0.55 + Math.random() * 0.35,
+        maxLife: 0.9,
+      });
+    }
+    this.addDirectionalShake(Math.min(7, speed / 42), -nx, -ny, speed > 210 ? 0.025 : 0);
+  }
+
+  impulseTreesRadial(game, cx, cy, radius = 150, strength = 1.6) {
+    if (!game || !Array.isArray(game.resourcesNodes)) return;
+    for (let i = 0; i < game.resourcesNodes.length; i++) {
+      const n = game.resourcesNodes[i];
+      if (!n || (n.type !== 'tree' && n.type !== 'wood' && n.kind !== 'tree')) continue;
+      const dx = wrapDX(cx, n.x);
+      const dy = n.y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < radius) {
+        const falloff = 1 - dist / radius;
+        const sign = dx >= 0 ? 1 : -1;
+        n._springVel = (n._springVel || 0) + sign * strength * falloff * 2.2;
+        if (Math.random() < 0.7 && this.leafParticles.length < 75) {
+          this.spawnTreeLeaves(n.x, n.y - 24, sign * 35 * falloff, 2);
+        }
+      }
+    }
+  }
+
+  spawnTreeLeaves(x, y, windVx = 14, count = 2) {
+    const colors = ['#4ade80', '#22c55e', '#84cc16', '#eab308'];
+    for (let i = 0; i < count; i++) {
+      if (this.leafParticles.length >= 75) this.leafParticles.shift();
+      this.leafParticles.push({
+        x: wrapX(x + (Math.random() - 0.5) * 18),
+        y: y + (Math.random() - 0.5) * 8,
+        z: 18 + Math.random() * 18,
+        vx: windVx + (Math.random() - 0.5) * 24,
+        vy: (Math.random() - 0.5) * 12,
+        vz: -12 - Math.random() * 14,
+        phase: Math.random() * Math.PI * 2,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        life: 1.4 + Math.random() * 0.9,
+        maxLife: 2.3,
+      });
+    }
+  }
+
+  spawnSmokeOrSteam(x, y, z = 14, isSteam = false, windVx = 12) {
+    if (this.smokePuffs.length >= 90) this.smokePuffs.shift();
+    this.smokePuffs.push({
+      x: wrapX(x + (Math.random() - 0.5) * 10),
+      y: y + (Math.random() - 0.5) * 6,
+      z,
+      vx: windVx * 0.55 + (Math.random() - 0.5) * 16,
+      vy: (Math.random() - 0.5) * 8,
+      vz: isSteam ? (28 + Math.random() * 20) : (22 + Math.random() * 16),
+      radius: isSteam ? (5 + Math.random() * 4) : (4 + Math.random() * 3),
+      isSteam,
+      life: isSteam ? 1.15 : 1.35,
+      maxLife: isSteam ? 1.15 : 1.35,
+    });
+  }
+
+  spawnGroundDecal(x, y, type = 'scorch', radius = 22) {
+    if (this.groundDecals.length >= 45) this.groundDecals.shift();
+    this.groundDecals.push({
+      x: wrapX(x),
+      y,
+      type,
+      radius,
+      life: type === 'puddle' ? 14 : 10,
+      maxLife: type === 'puddle' ? 14 : 10,
+    });
+  }
+
+  spawnWaterSourceStream(game, caster) {
+    if (!caster || !game) return;
+    const nearRiver = Math.abs(caster.y - RIVER_Y) < 260;
+    let srcX = caster.x;
+    let srcY = nearRiver ? RIVER_Y : caster.y + 42;
+    if (!nearRiver) {
+      const puddle = this.groundDecals.find(d => d.type === 'puddle' && Math.hypot(wrapDX(caster.x, d.x), caster.y - d.y) < 180);
+      if (puddle) { srcX = puddle.x; srcY = puddle.y; }
+    }
+    if (this.waterStreams.length >= 12) this.waterStreams.shift();
+    this.waterStreams.push({
+      srcX,
+      srcY,
+      dstX: wrapX(caster.x + (caster.facing || 1) * 52),
+      dstY: caster.y,
+      caster,
+      life: 0.72,
+      maxLife: 0.72,
+    });
+    this.spawnGroundDecal(wrapX(caster.x + (caster.facing || 1) * 34), caster.y, 'puddle', 24);
+    // Cross-Element Combo: Water + Fire Scorch -> Rising Steam Cloud!
+    const windVx = game._worldOrder?.windVx || 12;
+    for (let i = this.groundDecals.length - 1; i >= 0; i--) {
+      const dec = this.groundDecals[i];
+      if (dec.type === 'scorch' && Math.hypot(wrapDX(caster.x, dec.x), caster.y - dec.y) < 95) {
+        for (let s = 0; s < 5; s++) this.spawnSmokeOrSteam(dec.x, dec.y, 6, true, windVx);
+        this.groundDecals.splice(i, 1);
+      }
+    }
+  }
+
+  spawnAirVortex(game, caster) {
+    if (!caster) return;
+    if (this.airVortices.length >= 10) this.airVortices.shift();
+    this.airVortices.push({
+      x: caster.x,
+      y: caster.y,
+      radius: 115,
+      strength: 380,
+      life: 1.35,
+      maxLife: 1.35,
+      caster,
+    });
+    this.impulseTreesRadial(game, caster.x, caster.y, 175, 2.0);
+  }
+
+  spawnFireConvection(game, caster) {
+    if (!caster) return;
+    const windVx = game._worldOrder?.windVx || 14;
+    const fx = wrapX(caster.x + (caster.facing || 1) * 30);
+    const fy = caster.y;
+    for (let s = 0; s < 3; s++) this.spawnSmokeOrSteam(fx, fy, 12 + s * 4, false, windVx);
+    // Cross-Element Combo: Fire hitting Water Puddle -> Steam; Lightning Mastery + Wet Foes -> Chain Electrocution!
+    let hitPuddle = false;
+    for (let i = this.groundDecals.length - 1; i >= 0; i--) {
+      const dec = this.groundDecals[i];
+      if (dec.type === 'puddle' && Math.hypot(wrapDX(fx, dec.x), fy - dec.y) < 70) {
+        hitPuddle = true;
+        for (let s = 0; s < 5; s++) this.spawnSmokeOrSteam(dec.x, dec.y, 6, true, windVx);
+        this.groundDecals.splice(i, 1);
+      }
+    }
+    if (!hitPuddle) this.spawnGroundDecal(fx, fy, 'scorch', 20);
+    if ((caster.subElement || caster.isT101s || game.researchedTechs?.subElemental) && game.spatialGrid) {
+      const casterIsEnemy = Array.isArray(game.enemies) && game.enemies.includes(caster);
+      const nearby = game.spatialGrid.query(caster.x, caster.y, 145);
+      const wetFoes = [];
+      for (const e of nearby) {
+        if (!e || e === caster || e._isBuilding || e.invincible || (e.hp ?? 0) <= 0) continue;
+        const eIsEnemy = Array.isArray(game.enemies) && game.enemies.includes(e);
+        if (eIsEnemy === casterIsEnemy) continue;
+        if (e._inRiverWater || e.inWater || (e._wetTimer || 0) > 0) {
+          wetFoes.push(e);
+          if (wetFoes.length >= 3) break;
+        }
+      }
+      let prevX = caster.x;
+      let prevY = caster.y - 16;
+      for (const wf of wetFoes) {
+        if (this.chainLightningArcs.length >= 16) this.chainLightningArcs.shift();
+        this.chainLightningArcs.push({ x1: prevX, y1: prevY, x2: wf.x, y2: wf.y - 14, life: 0.28, maxLife: 0.28 });
+        wf.hp = Math.max(0, (wf.hp ?? 100) - 18);
+        wf.hitFlash = 0.2;
+        wf._consequenceTag = '⚡ Hydro-Chain Shock (-18 HP)!';
+        wf._consequenceTimer = Math.max(wf._consequenceTimer || 0, 2.0);
+        prevX = wf.x;
+        prevY = wf.y - 14;
+      }
+    }
   }
 
   spawnLandingDust(x, y, strength = 1.0, color = 'rgba(214, 195, 165, 0.55)') {
@@ -116,7 +325,26 @@ export class SovereignPhysicsEngine {
 
   triggerEarthbenderSeismicStomp(game, caster) {
     if (!caster || !game) return;
-    this.camShakeIntensity = Math.max(this.camShakeIntensity || 0, 5.5);
+    this.addDirectionalShake(5.5, 0, 1, 0.018);
+    this.impulseTreesRadial(game, caster.x, caster.y, 160, 1.9);
+    this.spawnGroundDecal(caster.x, caster.y, 'crack', 28);
+    // Launch a spinning 3D ballistic rock chunk forward
+    if (this.earthBoulders.length < 14) {
+      const f = caster.facing || 1;
+      this.earthBoulders.push({
+        x: wrapX(caster.x + f * 12),
+        y: caster.y,
+        z: 14,
+        vx: f * (115 + Math.random() * 45),
+        vy: (Math.random() - 0.5) * 35,
+        vz: 165 + Math.random() * 45,
+        radius: 7.5 + Math.random() * 3,
+        rot: 0,
+        vrot: f * 10,
+        life: 2.2,
+        maxLife: 2.2,
+      });
+    }
     this.seismicWaves.push({
       x: caster.x,
       y: caster.y,
@@ -194,15 +422,136 @@ export class SovereignPhysicsEngine {
     }
     // Rare bending (~8%) is managed by SovereignWorldOrderEngine
     
-    if (this.camShakeIntensity > 0.1) {
-      this.camShakeIntensity *= Math.exp(-clampedDt * 12);
-      const angle = Math.random() * Math.PI * 2;
-      this.camShakeX = Math.cos(angle) * this.camShakeIntensity;
-      this.camShakeY = Math.sin(angle) * this.camShakeIntensity;
-    } else {
+    // Spring-damped directional camera recoil & zoom-punch
+    const springK = 240;
+    const springDamp = 18;
+    const ax = -springK * this.camShakeX - springDamp * this.camShakeVx;
+    const ay = -springK * this.camShakeY - springDamp * this.camShakeVy;
+    this.camShakeVx += ax * clampedDt;
+    this.camShakeVy += ay * clampedDt;
+    this.camShakeX += this.camShakeVx * clampedDt;
+    this.camShakeY += this.camShakeVy * clampedDt;
+    this.camShakeIntensity = Math.hypot(this.camShakeX, this.camShakeY) + Math.hypot(this.camShakeVx, this.camShakeVy) * 0.025;
+    if (this.camShakeIntensity < 0.08) {
       this.camShakeIntensity = 0;
       this.camShakeX = 0;
       this.camShakeY = 0;
+      this.camShakeVx = 0;
+      this.camShakeVy = 0;
+    }
+    if (Math.abs(this.camZoomPunch) > 0.0005 || Math.abs(this.camZoomPunchVel) > 0.0005) {
+      const zpAcc = -180 * this.camZoomPunch - 16 * this.camZoomPunchVel;
+      this.camZoomPunchVel += zpAcc * clampedDt;
+      this.camZoomPunch += this.camZoomPunchVel * clampedDt;
+    } else {
+      this.camZoomPunch = 0;
+      this.camZoomPunchVel = 0;
+    }
+
+    // Step new physics pools (leafParticles, footprints, footstepPuffs, smokePuffs, groundDecals, airVortices, earthBoulders, waterStreams, iceShards, chainLightningArcs)
+    for (let i = this.leafParticles.length - 1; i >= 0; i--) {
+      const lf = this.leafParticles[i];
+      lf.life -= clampedDt;
+      if (lf.life <= 0) { this.leafParticles.splice(i, 1); continue; }
+      lf.phase += clampedDt * 5.2;
+      lf.x = wrapX(lf.x + (lf.vx + Math.sin(lf.phase) * 18) * clampedDt);
+      lf.y += lf.vy * clampedDt;
+      lf.z = Math.max(0, lf.z + lf.vz * clampedDt);
+    }
+    for (let i = this.footprints.length - 1; i >= 0; i--) {
+      this.footprints[i].life -= clampedDt;
+      if (this.footprints[i].life <= 0) this.footprints.splice(i, 1);
+    }
+    for (let i = this.footstepPuffs.length - 1; i >= 0; i--) {
+      const fp = this.footstepPuffs[i];
+      fp.life -= clampedDt;
+      if (fp.life <= 0) { this.footstepPuffs.splice(i, 1); continue; }
+      fp.x = wrapX(fp.x + fp.vx * clampedDt);
+      fp.y += fp.vy * clampedDt;
+      fp.z = Math.max(0, fp.z + fp.vz * clampedDt);
+      fp.radius += clampedDt * 6;
+    }
+    for (let i = this.smokePuffs.length - 1; i >= 0; i--) {
+      const sm = this.smokePuffs[i];
+      sm.life -= clampedDt;
+      if (sm.life <= 0) { this.smokePuffs.splice(i, 1); continue; }
+      sm.x = wrapX(sm.x + sm.vx * clampedDt);
+      sm.y += sm.vy * clampedDt;
+      sm.z += sm.vz * clampedDt;
+      sm.radius += clampedDt * (sm.isSteam ? 9 : 6);
+    }
+    for (let i = this.groundDecals.length - 1; i >= 0; i--) {
+      this.groundDecals[i].life -= clampedDt;
+      if (this.groundDecals[i].life <= 0) this.groundDecals.splice(i, 1);
+    }
+    for (let i = this.waterStreams.length - 1; i >= 0; i--) {
+      this.waterStreams[i].life -= clampedDt;
+      if (this.waterStreams[i].life <= 0) this.waterStreams.splice(i, 1);
+    }
+    for (let i = this.iceShards.length - 1; i >= 0; i--) {
+      const ic = this.iceShards[i];
+      ic.life -= clampedDt;
+      if (ic.life <= 0) { this.iceShards.splice(i, 1); continue; }
+      ic.x = wrapX(ic.x + ic.vx * clampedDt);
+      ic.y += ic.vy * clampedDt;
+      ic.vz -= 260 * clampedDt;
+      ic.z = Math.max(0, ic.z + ic.vz * clampedDt);
+      ic.rot += ic.vrot * clampedDt;
+    }
+    for (let i = this.chainLightningArcs.length - 1; i >= 0; i--) {
+      this.chainLightningArcs[i].life -= clampedDt;
+      if (this.chainLightningArcs[i].life <= 0) this.chainLightningArcs.splice(i, 1);
+    }
+    // Airbending radial vortices physically curve incoming parabolic arrows mid-flight!
+    for (let i = this.airVortices.length - 1; i >= 0; i--) {
+      const av = this.airVortices[i];
+      av.life -= clampedDt;
+      if (av.life <= 0) { this.airVortices.splice(i, 1); continue; }
+      if (av.caster && (av.caster.hp ?? 0) > 0) { av.x = av.caster.x; av.y = av.caster.y; }
+      if (Array.isArray(game.projectiles)) {
+        for (const p of game.projectiles) {
+          if (!p || typeof p.vx !== 'number') continue;
+          const dx = wrapDX(av.x, p.x);
+          const dy = p.y - av.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 4 && dist < av.radius) {
+            const falloff = 1 - dist / av.radius;
+            const nx = dx / dist;
+            const ny = dy / dist;
+            // Swirl tangentially + push radially outward to curve arrow around the Airbender
+            p.vx += (nx * av.strength - ny * av.strength * 0.85) * falloff * clampedDt;
+            p.vy += (ny * av.strength + nx * av.strength * 0.85) * falloff * clampedDt;
+            p.vz += 140 * falloff * clampedDt;
+            p.angle = Math.atan2(p.vy - p.vz, p.vx);
+          }
+        }
+      }
+    }
+    // Earthbending 3D ballistic rock boulders shatter on impact
+    for (let i = this.earthBoulders.length - 1; i >= 0; i--) {
+      const eb = this.earthBoulders[i];
+      eb.life -= clampedDt;
+      eb.x = wrapX(eb.x + eb.vx * clampedDt);
+      eb.y = Math.max(1320, Math.min(WORLD_H - 160, eb.y + eb.vy * clampedDt));
+      eb.vz -= 420 * clampedDt;
+      eb.z += eb.vz * clampedDt;
+      eb.rot += eb.vrot * clampedDt;
+      if (eb.z <= 0 || eb.life <= 0) {
+        this.spawnLandingDust(eb.x, eb.y, 1.3);
+        this.spawnGroundDecal(eb.x, eb.y, 'crack', 22);
+        for (let k = 0; k < 5; k++) {
+          if (this.rockDebris.length > 90) this.rockDebris.shift();
+          const ang = (k / 5) * Math.PI * 2 + Math.random() * 0.5;
+          this.rockDebris.push({
+            x: eb.x, y: eb.y, z: 4,
+            vx: Math.cos(ang) * (55 + Math.random() * 45),
+            vy: Math.sin(ang) * (35 + Math.random() * 25),
+            vz: 75 + Math.random() * 65,
+            size: 3 + Math.random() * 3, rot: 0, vrot: 10, life: 0.75, maxLife: 0.75
+          });
+        }
+        this.earthBoulders.splice(i, 1);
+      }
     }
 
     for (let i = this.dustRings.length - 1; i >= 0; i--) {
@@ -329,6 +678,7 @@ if (u.bender === 'air' && (u.hp ?? 1) > 0 && _hasThreat && !(u._airCastCooldown 
             u.hunger = Math.min(100, (u.hunger ?? 20) + 12 * wisEff);
           }
           game._worldOrder?.spawnElementalSourceDraw?.(game, u, u.bender);
+          this.spawnAirVortex(game, u);
         }
 
       }
@@ -347,7 +697,36 @@ if (u.bender === 'air' && (u.hp ?? 1) > 0 && _hasThreat && !(u._airCastCooldown 
             u.hunger = Math.min(100, (u.hunger ?? 20) + 12 * wisEff);
           }
           game._worldOrder?.spawnElementalSourceDraw?.(game, u, u.bender);
-        u.swingAnim = 0.42 * (u._firePowerScale || 1); }
+          this.spawnFireConvection(game, u);
+          u.swingAnim = 0.42 * (u._firePowerScale || 1);
+        }
+      }
+      if (u.bender === 'water' && (u.hp ?? 1) > 0 && _hasThreat && !(u._waterCastCooldown > 0)) {
+        u._waterCastCooldown = 1.1;
+        this.spawnWaterSourceStream(game, u);
+      }
+      if ((u._waterCastCooldown || 0) > 0) u._waterCastCooldown = Math.max(0, u._waterCastCooldown - clampedDt);
+      // Waterbender hydro-shield physically deflects incoming hostile arrows into ice shards
+      if (u.bender === 'water' && (u.blockAnim || 0) > 0 && Array.isArray(game.projectiles)) {
+        const uIsEnemy = Array.isArray(game.enemies) && game.enemies.includes(u);
+        for (let pi = game.projectiles.length - 1; pi >= 0; pi--) {
+          const p = game.projectiles[pi];
+          if (!p) continue;
+          const pFromEnemy = p.owner === 'enemy';
+          if (pFromEnemy === uIsEnemy) continue;
+          if (Math.hypot(wrapDX(u.x, p.x), p.y - u.y) < 34) {
+            for (let k = 0; k < 4; k++) {
+              if (this.iceShards.length >= 36) this.iceShards.shift();
+              const ang = Math.random() * Math.PI * 2;
+              this.iceShards.push({
+                x: p.x, y: p.y, z: Math.max(8, p.z || 12),
+                vx: Math.cos(ang) * 90, vy: Math.sin(ang) * 55, vz: 65 + Math.random() * 55,
+                rot: ang, vrot: 12, life: 0.65, maxLife: 0.65
+              });
+            }
+            game.projectiles.splice(pi, 1);
+          }
+        }
       }
       if (!u) continue;
 
@@ -406,7 +785,14 @@ if (u.bender === 'air' && (u.hp ?? 1) > 0 && _hasThreat && !(u._airCastCooldown 
           }
         }
 
-      // Lightweight 4-node Verlet Cloak physics for Ring-Bearer & Elemental Benders
+      // Track acceleration lean & terrain slope tilt for expressive posture
+      const dvx = (u.vx || 0) - (u._prevVx || 0);
+      u._prevVx = u.vx || 0;
+      const slopeInfo = getTerrainSlopeAt(u.x, u.y);
+      const targetLean = Math.max(-0.18, Math.min(0.18, (u.vx || 0) / 380 + dvx * 0.0018 + (slopeInfo.gx || 0) * 0.32));
+      u._accelLean = (u._accelLean || 0) + (targetLean - (u._accelLean || 0)) * Math.min(1, clampedDt * 10);
+
+      // Enhanced 4-node Verlet Cloak physics (wind gusts, sprint drag, and vertical updrafts)
       if (u.hasOneRing || u.bender) {
         if (!Array.isArray(u._cloakNodes) || u._cloakNodes.length !== 4) {
           u._cloakNodes = [
@@ -419,18 +805,21 @@ if (u.bender === 'air' && (u.hp ?? 1) > 0 && _hasThreat && !(u._airCastCooldown 
         const cn = u._cloakNodes;
         cn[0].x = u.x;
         cn[0].y = u.y;
-        const wVx = (game.windVx || 12) * 0.55 - (u.facing || 1) * 14;
-        const wVy = (game.windVy || 4) * 0.35;
+        const envWindX = game._worldOrder?.windVx ?? game.windVx ?? 12;
+        const sprintBoost = u.lightningSpeed ? 2.1 : 1.0;
+        const wVx = envWindX * 0.65 - (u.vx || 0) * 0.34 * sprintBoost - (u.facing || 1) * 14;
+        const updraft = -(u.vz || 0) * 0.24 + (u.skySoar ? -16 : 0);
+        const wVy = (game.windVy || 4) * 0.35 + updraft;
         for (let ci = 1; ci < cn.length; ci++) {
           const n = cn[ci];
-          const dvx = (n.x - n.ox) * 0.84;
-          const dvy = (n.y - n.oy) * 0.84;
+          const dvxN = wrapDX(n.ox, n.x) * 0.85;
+          const dvyN = (n.y - n.oy) * 0.85;
           n.ox = n.x;
           n.oy = n.y;
-          n.x += dvx + wVx * clampedDt;
-          n.y += dvy + wVy * clampedDt;
+          n.x = wrapX(n.x + dvxN + wVx * clampedDt);
+          n.y += dvyN + wVy * clampedDt;
         }
-        const segLen = 5.5;
+        const segLen = u.lightningSpeed ? 6.8 : 5.5;
         for (let iter = 0; iter < 2; iter++) {
           cn[0].x = u.x;
           cn[0].y = u.y;
@@ -480,12 +869,52 @@ if (u.bender === 'air' && (u.hp ?? 1) > 0 && _hasThreat && !(u._airCastCooldown 
       const inActualRiver = inRiverBand && !onBridge && !u.skySoar && u.z < 4;
       u._inRiverWater = inActualRiver || Boolean(u.inWater);
       if (u._inRiverWater) {
+        u._wetTimer = 3.2;
         if (u.bender === 'water' || u.waterBendingSurf) {
           u.x = wrapX(u.x + (u.vx || 0) * 0.25 * clampedDt, WORLD_W);
         } else {
           const riverPush = inActualRiver ? 26 * clampedDt : 0;
           u.x = wrapX(u.x + riverPush - (u.vx || 0) * 0.22 * clampedDt, WORLD_W);
           u.y = Math.max(1320, Math.min(WORLD_H - 160, u.y - (u.vy || 0) * 0.22 * clampedDt));
+        }
+      } else {
+        if ((u._wetTimer || 0) > 0) u._wetTimer = Math.max(0, u._wetTimer - clampedDt);
+        // Biome-matched footsteps & fading footprints for moving grounded units near camera
+        const moveSpd = Math.hypot(u.vx || 0, u.vy || 0);
+        if (moveSpd > 26 && (u.z || 0) <= 2 && !u.skySoar && game.cam && Math.abs(wrapDX(game.cam.x, u.x)) < 900) {
+          u._stepTimer = (u._stepTimer || 0) - clampedDt;
+          if (u._stepTimer <= 0) {
+            u._stepTimer = u.lightningSpeed ? 0.14 : 0.30;
+            const terr = getEarthTerrainAt(u.x, u.y);
+            const isRain = game.weatherMode === 1 || game._worldOrder?.weatherMode === 'rain';
+            const puffColor = terr.type === 'iceTundra'
+              ? 'rgba(241, 245, 249, 0.72)'
+              : (terr.type === 'desert' ? 'rgba(217, 185, 130, 0.58)' : (isRain ? 'rgba(120, 88, 60, 0.55)' : 'rgba(196, 181, 155, 0.44)'));
+            if (this.footstepPuffs.length >= 80) this.footstepPuffs.shift();
+            this.footstepPuffs.push({
+              x: wrapX(u.x - (u.facing || 1) * 4),
+              y: u.y + 1,
+              z: 1,
+              vx: -(u.vx || 0) * 0.12 + (Math.random() - 0.5) * 14,
+              vy: (Math.random() - 0.5) * 6,
+              vz: 10 + Math.random() * 10,
+              radius: 2.2,
+              color: puffColor,
+              life: 0.42,
+              maxLife: 0.42,
+            });
+            if (terr.type === 'iceTundra' || terr.type === 'desert' || isRain) {
+              if (this.footprints.length >= 90) this.footprints.shift();
+              this.footprints.push({
+                x: u.x,
+                y: u.y + 2,
+                angle: Math.atan2(u.vy || 0, u.vx || 1),
+                color: terr.type === 'iceTundra' ? 'rgba(100, 116, 139, 0.42)' : 'rgba(92, 64, 42, 0.36)',
+                life: 4.5,
+                maxLife: 4.5,
+              });
+            }
+          }
         }
       }
 
@@ -514,6 +943,44 @@ if (u.bender === 'air' && (u.hp ?? 1) > 0 && _hasThreat && !(u._airCastCooldown 
           u.ky = -(u.ky || 0) * 0.4;
         }
       }
+    }
+
+    // Spring-damper reactive trees near camera (wind gusts, passing units, woodcutter chops)
+    this.stepSpringTrees(game, clampedDt, allUnits);
+  }
+
+  stepSpringTrees(game, dt, allUnits) {
+    if (!game || !Array.isArray(game.resourcesNodes) || !game.cam) return;
+    const viewSpan = (game.canvas ? game.canvas.width : 1280) / Math.max(0.2, game.cam.zoom) + 220;
+    const windBase = ((game._worldOrder?.windVx ?? 12) * 0.0022);
+    const tSec = game.time || 0;
+    for (let i = 0; i < game.resourcesNodes.length; i++) {
+      const n = game.resourcesNodes[i];
+      if (!n || (n.type !== 'tree' && n.type !== 'wood' && n.kind !== 'tree')) continue;
+      if (Math.abs(wrapDX(game.cam.x, n.x)) > viewSpan && Math.abs(n._springAngle || 0) < 0.002 && Math.abs(n._springVel || 0) < 0.002) continue;
+      const gust = Math.sin(tSec * 2.1 + (n.x || 0) * 0.015) * windBase;
+      let extTorque = gust;
+      if (n._beingHarvested) {
+        extTorque += Math.sin(tSec * 28) * 1.4;
+        if (Math.random() < dt * 4.5) this.spawnTreeLeaves(n.x, n.y - 26, game._worldOrder?.windVx || 12, 1);
+        n._beingHarvested = false;
+      }
+      if (game.spatialGrid) {
+        const near = game.spatialGrid.query(n.x, n.y, 28);
+        for (let j = 0; j < near.length; j++) {
+          const u = near[j];
+          if (!u || u._isBuilding || u.skySoar) continue;
+          const spd = Math.hypot(u.vx || 0, u.vy || 0);
+          if (spd > 20 && Math.hypot(wrapDX(n.x, u.x), u.y - n.y) < 26) {
+            extTorque += Math.sign(u.vx || 1) * Math.min(1.6, spd * 0.012);
+          }
+        }
+      }
+      const ang = n._springAngle || 0;
+      const vel = n._springVel || 0;
+      const acc = -38 * ang - 5.2 * vel + extTorque * 8;
+      n._springVel = vel + acc * dt;
+      n._springAngle = Math.max(-0.42, Math.min(0.42, ang + n._springVel * dt));
     }
   }
 
@@ -596,10 +1063,93 @@ if (u.bender === 'air' && (u.hp ?? 1) > 0 && _hasThreat && !(u._airCastCooldown 
   }
 
   drawPhysicsVFX(ctx, game, invTilt = 1) {
-    if (this.dustRings.length === 0 && this.seismicWaves.length === 0 && this.rockDebris.length === 0 && this.stoneSpires.length === 0) return;
-    const viewHalfW = (game.canvas.width * 0.65) / game.cam.zoom;
+    const hasAny =
+      this.dustRings.length > 0 ||
+      this.seismicWaves.length > 0 ||
+      this.rockDebris.length > 0 ||
+      this.stoneSpires.length > 0 ||
+      this.leafParticles.length > 0 ||
+      this.footprints.length > 0 ||
+      this.footstepPuffs.length > 0 ||
+      this.airVortices.length > 0 ||
+      this.earthBoulders.length > 0 ||
+      this.smokePuffs.length > 0 ||
+      this.groundDecals.length > 0 ||
+      this.waterStreams.length > 0 ||
+      this.iceShards.length > 0 ||
+      this.chainLightningArcs.length > 0;
+    if (!hasAny) return;
+    const viewHalfW = (game.canvas.width * 0.65) / Math.max(0.05, game.cam.zoom);
 
     ctx.save();
+    // 1. Persistent ground decals (scorches, seismic cracks, water puddles)
+    for (const d of this.groundDecals) {
+      const sx = wrapDX(game.cam.x, d.x);
+      if (Math.abs(sx) > viewHalfW + 80) continue;
+      const sy = d.y - game.cam.y;
+      const alpha = Math.max(0, Math.min(1, d.life / Math.min(3, d.maxLife * 0.4)));
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (d.type === 'scorch') {
+        ctx.fillStyle = 'rgba(28, 25, 23, 0.55)';
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, d.radius, d.radius * 0.48 * invTilt, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (d.life > d.maxLife * 0.5) {
+          ctx.strokeStyle = 'rgba(249, 115, 22, 0.55)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, d.radius * 0.55, d.radius * 0.24 * invTilt, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (d.type === 'puddle') {
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.34)';
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, d.radius, d.radius * 0.44 * invTilt, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = 'rgba(41, 37, 36, 0.72)';
+        ctx.lineWidth = 1.8;
+        for (let k = 0; k < 5; k++) {
+          const ang = (k / 5) * Math.PI * 2 + 0.3;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + Math.cos(ang) * d.radius, sy + Math.sin(ang) * d.radius * 0.45 * invTilt);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+    // 2. Fading biome footprints
+    for (const f of this.footprints) {
+      const sx = wrapDX(game.cam.x, f.x);
+      if (Math.abs(sx) > viewHalfW + 40) continue;
+      const sy = f.y - game.cam.y;
+      const alpha = Math.max(0, (f.life / f.maxLife) * 0.65);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = f.color;
+      ctx.translate(sx, sy);
+      ctx.rotate(f.angle || 0);
+      ctx.fillRect(-2.2, -1.2, 4.4, 2.4);
+      ctx.restore();
+    }
+    // 3. Biome footstep puffs
+    for (const fp of this.footstepPuffs) {
+      const sx = wrapDX(game.cam.x, fp.x);
+      if (Math.abs(sx) > viewHalfW + 40) continue;
+      const sy = fp.y - game.cam.y - (fp.z || 0) * invTilt;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, fp.life / fp.maxLife);
+      ctx.fillStyle = fp.color;
+      ctx.beginPath();
+      ctx.arc(sx, sy, fp.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     for (const r of this.dustRings) {
       const sx = wrapDX(game.cam.x, r.x);
       if (Math.abs(sx) > viewHalfW + 80) continue;
@@ -623,6 +1173,70 @@ if (u.bender === 'air' && (u.hp ?? 1) > 0 && _hasThreat && !(u._airCastCooldown 
       ctx.ellipse(sx, sy, w.radius, w.radius * 0.46 * invTilt, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
+    // 4. Airbending swirling vortices
+    for (const av of this.airVortices) {
+      const sx = wrapDX(game.cam.x, av.x);
+      if (Math.abs(sx) > viewHalfW + 140) continue;
+      const sy = av.y - game.cam.y;
+      const alpha = Math.max(0, (av.life / av.maxLife) * 0.55);
+      const tSpin = (game.time || 0) * 9;
+      ctx.save();
+      ctx.strokeStyle = `rgba(226, 232, 240, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 2.0;
+      for (let ring = 0; ring < 3; ring++) {
+        const rr = 22 + ring * 26;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy - ring * 9 * invTilt, rr, rr * 0.42 * invTilt, 0, tSpin + ring * 2, tSpin + ring * 2 + 2.4);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // 5. Waterbending source-pull Bézier streams
+    for (const ws of this.waterStreams) {
+      const x1 = wrapDX(game.cam.x, ws.srcX);
+      const x2 = wrapDX(game.cam.x, ws.caster ? ws.caster.x : ws.dstX);
+      if (Math.abs(x1) > viewHalfW + 200 && Math.abs(x2) > viewHalfW + 200) continue;
+      const y1 = ws.srcY - game.cam.y;
+      const y2 = (ws.caster ? ws.caster.y : ws.dstY) - game.cam.y - 16 * invTilt;
+      const alpha = Math.max(0, ws.life / ws.maxLife);
+      const midX = (x1 + x2) * 0.5 + Math.sin((game.time || 0) * 14) * 18;
+      const midY = Math.min(y1, y2) - 34 * invTilt;
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 6.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo(midX, midY, x2, y2);
+      ctx.stroke();
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 6. Spinning 3D ballistic earth boulders
+    for (const eb of this.earthBoulders) {
+      const sx = wrapDX(game.cam.x, eb.x);
+      if (Math.abs(sx) > viewHalfW + 80) continue;
+      const gy = eb.y - game.cam.y;
+      const sy = gy - Math.max(0, eb.z) * invTilt;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(sx, gy, eb.radius, eb.radius * 0.45 * invTilt, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(eb.rot || 0);
+      ctx.fillStyle = '#78716c';
+      ctx.strokeStyle = '#292524';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, eb.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
     for (const p of this.rockDebris) {
       const sx = wrapDX(game.cam.x, p.x);
       if (Math.abs(sx) > viewHalfW + 80) continue;
@@ -639,6 +1253,37 @@ if (u.bender === 'air' && (u.hp ?? 1) > 0 && _hasThreat && !(u._airCastCooldown 
       ctx.strokeRect(-s * 0.5, -s * 0.5, s, s * 0.85);
       ctx.restore();
     }
+    // 7. Ice shards & drifting tree leaves
+    for (const ic of this.iceShards) {
+      const sx = wrapDX(game.cam.x, ic.x);
+      if (Math.abs(sx) > viewHalfW + 60) continue;
+      const sy = ic.y - game.cam.y - (ic.z || 0) * invTilt;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, ic.life / ic.maxLife);
+      ctx.translate(sx, sy);
+      ctx.rotate(ic.rot || 0);
+      ctx.fillStyle = '#bae6fd';
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(6, 0); ctx.lineTo(-4, -2.5); ctx.lineTo(-4, 2.5); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    for (const lf of this.leafParticles) {
+      const sx = wrapDX(game.cam.x, lf.x);
+      if (Math.abs(sx) > viewHalfW + 60) continue;
+      const sy = lf.y - game.cam.y - (lf.z || 0) * invTilt;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, lf.life / 0.6));
+      ctx.translate(sx, sy);
+      ctx.rotate(Math.sin(lf.phase) * 0.8);
+      ctx.fillStyle = lf.color;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 3.2, 1.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     for (const sp of this.stoneSpires) {
       const sx = wrapDX(game.cam.x, sp.x);
       if (Math.abs(sx) > viewHalfW + 80) continue;
@@ -651,6 +1296,44 @@ if (u.bender === 'air' && (u.hp ?? 1) > 0 && _hasThreat && !(u._airCastCooldown 
       ctx.save();
       ctx.globalAlpha *= alpha;
       drawIsometricRockMonolith(ctx, sx, sy, sp.width, h, sp.isLava);
+      ctx.restore();
+    }
+    // 8. Rising buoyant smoke & billowing steam clouds
+    for (const sm of this.smokePuffs) {
+      const sx = wrapDX(game.cam.x, sm.x);
+      if (Math.abs(sx) > viewHalfW + 80) continue;
+      const sy = sm.y - game.cam.y - (sm.z || 0) * invTilt;
+      const alpha = Math.max(0, (sm.life / sm.maxLife) * (sm.isSteam ? 0.58 : 0.42));
+      ctx.fillStyle = sm.isSteam
+        ? `rgba(241, 245, 249, ${alpha.toFixed(3)})`
+        : `rgba(68, 64, 60, ${alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sm.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 9. Hydro-Lightning chain electrocution forks
+    for (const arc of this.chainLightningArcs) {
+      const x1 = wrapDX(game.cam.x, arc.x1);
+      const x2 = wrapDX(game.cam.x, arc.x2);
+      if (Math.abs(x1) > viewHalfW + 120 && Math.abs(x2) > viewHalfW + 120) continue;
+      const y1 = arc.y1 - game.cam.y;
+      const y2 = arc.y2 - game.cam.y;
+      const alpha = Math.max(0, arc.life / arc.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      for (let seg = 1; seg <= 3; seg++) {
+        const t = seg / 4;
+        ctx.lineTo(x1 + (x2 - x1) * t + (Math.random() - 0.5) * 14, y1 + (y2 - y1) * t + (Math.random() - 0.5) * 10);
+      }
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
       ctx.restore();
     }
     ctx.restore();

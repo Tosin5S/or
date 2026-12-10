@@ -20,7 +20,10 @@ export const rendererMethods = {
     
         ctx.save();
         ctx.translate(w * 0.5, h * 0.5);
-        ctx.scale(this.cam.zoom, this.cam.zoom * this.cam.tiltScale);
+        const zoomPunch = this._physicsEngine ? (this._physicsEngine.camZoomPunch || 0) : 0;
+        const effZoom = Math.max(0.1, this.cam.zoom * (1 + zoomPunch));
+        this._effZoom = effZoom;
+        ctx.scale(effZoom, effZoom * this.cam.tiltScale);
         const invTilt = 1 / this.cam.tiltScale;
     
         this.renderContinentsAndRiver(ctx, invTilt);
@@ -937,9 +940,10 @@ export const rendererMethods = {
             });
         }
 
-        // Death Tumble / Ragdoll Fall Animations
+        // 5-Point Verlet Stick-Ragdoll & Death Tumble Fall Animations
         if (Array.isArray(this.dyingUnits) && this.dyingUnits.length > 0) {
             const viewHalfW = (this.canvas.width * 0.65) / this.cam.zoom;
+            const tiltS = this.cam.tiltScale || 0.72;
             for (let i = 0; i < this.dyingUnits.length; i++) {
                 const d = this.dyingUnits[i];
                 const dx = wrapDX(this.cam.x, d.x);
@@ -952,29 +956,119 @@ export const rendererMethods = {
                 ctx.scale(1, invTilt);
                 ctx.globalAlpha = alpha;
 
-                // Ground bounce shadow
-                const sh = Math.max(0.35, 1 - (d.z || 0) / 110);
-                ctx.fillStyle = `rgba(10, 14, 18, ${(0.34 * sh).toFixed(2)})`;
-                ctx.beginPath();
-                ctx.ellipse(0, 3, 12 * sc * sh, 5 * sc * sh, 0, 0, Math.PI * 2);
-                ctx.fill();
+                // Expanding river splash ring when ragdoll lands in water
+                if (d._waterSplashed && (d._splashRadius || 0) > 1) {
+                    const spAlpha = Math.max(0, 1 - (d._splashRadius / 34)) * 0.72;
+                    ctx.strokeStyle = `rgba(186, 230, 253, ${spAlpha.toFixed(3)})`;
+                    ctx.lineWidth = 2.0;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 2, d._splashRadius, d._splashRadius * 0.42, 0, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
 
-                // Tumbling body silhouette
-                ctx.translate(0, -(d.z || 0));
-                ctx.rotate(d.rot || 0);
-                ctx.scale(sc, sc);
-                ctx.fillStyle = d.isEnemy ? '#991b1b' : (d.color || '#0f766e');
-                ctx.strokeStyle = '#1e293b';
-                ctx.lineWidth = 1.2;
-                ctx.beginPath();
-                ctx.roundRect(-5, -14, 10, 14, 3);
-                ctx.fill();
-                ctx.stroke();
-                ctx.fillStyle = '#e4b796';
-                ctx.beginPath();
-                ctx.arc(0, -18, 4.5, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.stroke();
+                if (Array.isArray(d.nodes) && d.nodes.length >= 5) {
+                    const n0 = d.nodes[0]; // head
+                    const n1 = d.nodes[1]; // chest
+                    const n2 = d.nodes[2]; // hip
+                    const n3 = d.nodes[3]; // hand
+                    const n4 = d.nodes[4]; // foot
+                    const p0x = n0.x, p0y = n0.y * tiltS - Math.max(0, n0.z || 0);
+                    const p1x = n1.x, p1y = n1.y * tiltS - Math.max(0, n1.z || 0);
+                    const p2x = n2.x, p2y = n2.y * tiltS - Math.max(0, n2.z || 0);
+                    const p3x = n3.x, p3y = n3.y * tiltS - Math.max(0, n3.z || 0);
+                    const p4x = n4.x, p4y = n4.y * tiltS - Math.max(0, n4.z || 0);
+
+                    // Ground shadow spanning ragdoll posture
+                    const avgZ = ((n0.z || 0) + (n2.z || 0) + (n4.z || 0)) / 3;
+                    const sh = Math.max(0.32, 1 - avgZ / 110);
+                    const shCx = (n0.x + n4.x) * 0.5;
+                    const shCy = ((n0.y + n4.y) * 0.5) * tiltS + 2;
+                    const shSpan = Math.max(10 * sc, Math.hypot(n0.x - n4.x, (n0.y - n4.y) * tiltS) * 0.65);
+                    ctx.fillStyle = `rgba(10, 14, 18, ${(0.32 * sh).toFixed(3)})`;
+                    ctx.beginPath();
+                    ctx.ellipse(shCx, shCy, shSpan * sh, 4.5 * sc * sh, 0, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    const tunicColor = d.isEnemy ? '#991b1b' : (d.color || '#0f766e');
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+
+                    // Legs (hip -> foot + trailing knee silhouette)
+                    ctx.strokeStyle = '#1e293b';
+                    ctx.lineWidth = 3.0 * sc;
+                    ctx.beginPath();
+                    ctx.moveTo(p2x, p2y);
+                    ctx.lineTo(p4x, p4y);
+                    ctx.stroke();
+
+                    // Secondary off-leg for fuller ragdoll body
+                    ctx.lineWidth = 2.4 * sc;
+                    ctx.beginPath();
+                    ctx.moveTo(p2x, p2y);
+                    ctx.lineTo(p4x * 0.72 + p2x * 0.28 + 2.5 * sc, p4y * 0.85 + p2y * 0.15 + 1.5 * sc);
+                    ctx.stroke();
+
+                    // Torso (hip -> chest)
+                    ctx.strokeStyle = '#0f172a';
+                    ctx.lineWidth = 6.2 * sc;
+                    ctx.beginPath();
+                    ctx.moveTo(p2x, p2y);
+                    ctx.lineTo(p1x, p1y);
+                    ctx.stroke();
+                    ctx.strokeStyle = tunicColor;
+                    ctx.lineWidth = 4.4 * sc;
+                    ctx.beginPath();
+                    ctx.moveTo(p2x, p2y);
+                    ctx.lineTo(p1x, p1y);
+                    ctx.stroke();
+
+                    // Arm (chest -> hand)
+                    ctx.strokeStyle = '#0f172a';
+                    ctx.lineWidth = 3.2 * sc;
+                    ctx.beginPath();
+                    ctx.moveTo(p1x, p1y);
+                    ctx.lineTo(p3x, p3y);
+                    ctx.stroke();
+                    ctx.strokeStyle = '#e4b796';
+                    ctx.lineWidth = 2.0 * sc;
+                    ctx.beginPath();
+                    ctx.moveTo(p1x, p1y);
+                    ctx.lineTo(p3x, p3y);
+                    ctx.stroke();
+
+                    // Head
+                    ctx.fillStyle = '#e4b796';
+                    ctx.strokeStyle = '#1e293b';
+                    ctx.lineWidth = 1.2;
+                    ctx.beginPath();
+                    ctx.arc(p0x, p0y, 4.2 * sc, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                } else {
+                    // Ground bounce shadow
+                    const sh = Math.max(0.35, 1 - (d.z || 0) / 110);
+                    ctx.fillStyle = `rgba(10, 14, 18, ${(0.34 * sh).toFixed(2)})`;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 3, 12 * sc * sh, 5 * sc * sh, 0, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Tumbling body silhouette fallback
+                    ctx.translate(0, -(d.z || 0));
+                    ctx.rotate(d.rot || 0);
+                    ctx.scale(sc, sc);
+                    ctx.fillStyle = d.isEnemy ? '#991b1b' : (d.color || '#0f766e');
+                    ctx.strokeStyle = '#1e293b';
+                    ctx.lineWidth = 1.2;
+                    ctx.beginPath();
+                    ctx.roundRect(-5, -14, 10, 14, 3);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.fillStyle = '#e4b796';
+                    ctx.beginPath();
+                    ctx.arc(0, -18, 4.5, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                }
                 ctx.restore();
             }
         }
@@ -990,10 +1084,19 @@ export const rendererMethods = {
             ctx.globalAlpha = 1;
         });
     
+        // Tapered Multi-Layer Crescent Smear Arcs
         this.slashRibbons.forEach(s => {
             const sx = wrapDX(this.cam.x, s.x);
             const sy = s.y - this.cam.y;
-            const alpha = Math.max(0, Math.min(1, s.life / 0.26));
+            const maxL = s.maxLife || 0.26;
+            const alpha = Math.max(0, Math.min(1, s.life / maxL));
+            const prog = 1 - alpha;
+            const baseR = s.radius || 24;
+            const halfW = ((s.width || 6.5) * 0.55) * (0.4 + alpha * 0.75);
+            const startAng = -Math.PI * 0.48 + prog * 0.55;
+            const endAng = Math.PI * 0.44 + prog * 0.22;
+            const segs = 10;
+
             ctx.save();
             ctx.translate(sx, sy);
             ctx.scale(1, invTilt);
@@ -1002,19 +1105,49 @@ export const rendererMethods = {
             } else if (s.facing < 0) {
                 ctx.rotate(Math.PI);
             }
+
+            // Filled tapered crescent smear polygon
+            ctx.globalAlpha = alpha * 0.85;
+            ctx.fillStyle = s.color;
+            ctx.beginPath();
+            for (let k = 0; k <= segs; k++) {
+                const t = k / segs;
+                const a = startAng + (endAng - startAng) * t;
+                const taper = Math.sin(t * Math.PI) * (0.55 + t * 0.65);
+                const rOut = baseR + halfW * taper;
+                const px = Math.cos(a) * rOut;
+                const py = Math.sin(a) * rOut;
+                if (k === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+            }
+            for (let k = segs; k >= 0; k--) {
+                const t = k / segs;
+                const a = startAng + (endAng - startAng) * t;
+                const taper = Math.sin(t * Math.PI) * (0.55 + t * 0.65);
+                const rIn = Math.max(4, baseR - halfW * 0.75 * taper);
+                ctx.lineTo(Math.cos(a) * rIn, Math.sin(a) * rIn);
+            }
+            ctx.closePath();
+            ctx.fill();
+
+            // Bright leading-edge impact core
             ctx.globalAlpha = alpha;
-            ctx.strokeStyle = s.color;
-            ctx.lineWidth = 5.5 * alpha + 1.5;
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = (s.isHeavy ? 2.6 : 1.9) * alpha;
             ctx.lineCap = 'round';
             ctx.beginPath();
-            ctx.arc(0, 0, s.radius || 24, -Math.PI * 0.42, Math.PI * 0.42);
+            ctx.arc(0, 0, baseR + halfW * 0.22, startAng + (endAng - startAng) * 0.28, endAng);
             ctx.stroke();
-            // Bright inner impact smear core
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 2.0 * alpha;
-            ctx.beginPath();
-            ctx.arc(0, 0, (s.radius || 24) - 1, -Math.PI * 0.32, Math.PI * 0.32);
-            ctx.stroke();
+
+            // Leading tip spark glint on heavy / combo finisher strikes
+            if (s.isHeavy && alpha > 0.25) {
+                const tipX = Math.cos(endAng) * baseR;
+                const tipY = Math.sin(endAng) * baseR;
+                ctx.fillStyle = '#fef08a';
+                ctx.beginPath();
+                ctx.arc(tipX, tipY, 3.2 * alpha, 0, Math.PI * 2);
+                ctx.fill();
+            }
             ctx.restore();
         });
     
@@ -1174,34 +1307,184 @@ export const rendererMethods = {
     },
 
     renderAtmosphereAndPostFX(ctx, w, h) {
-        if (this.lightingMode === 1) {
+        const woLight = this._worldOrder?.lightingMode;
+        const isNightOrDark =
+            this.lightingMode === 2 ||
+            this.lightingMode === 3 ||
+            this.greatCometTimer > 0 ||
+            woLight === 'dusk' ||
+            woLight === 'night';
+
+        if (this.lightingMode === 1 && !isNightOrDark) {
             const sunGrad = ctx.createLinearGradient(0, 0, 0, h);
             sunGrad.addColorStop(0, 'rgba(249, 115, 22, 0.24)');
             sunGrad.addColorStop(1, 'rgba(245, 158, 11, 0.08)');
             ctx.fillStyle = sunGrad;
             ctx.fillRect(0, 0, w, h);
-        } else if (this.lightingMode === 2) {
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.44)';
-            ctx.fillRect(0, 0, w, h);
-            // Twinkling stars & crescent moon
-            ctx.fillStyle = 'rgba(248, 250, 252, 0.75)';
-            for (let i = 0; i < 36; i++) {
-                const sx = ((i * 211 + 47) % 997) / 997 * w;
-                const sy = ((i * 137 + 23) % 991) / 991 * (h * 0.35);
-                const tw = 0.7 + 0.6 * Math.sin(this.time * 3 + i);
-                ctx.fillRect(sx, sy, tw * 2, tw * 2);
+        }
+
+        // Dynamic Offscreen Nighttime & Dusk Light-Pool Mask (Firebenders, Torches, Hearths, Meteors, Embers, One Ring)
+        if (isNightOrDark && w > 0 && h > 0) {
+            let ambientColor = 'rgba(12, 20, 38, 0.44)';
+            if (this.lightingMode === 2) {
+                ambientColor = 'rgba(10, 18, 36, 0.54)';
+            } else if (this.lightingMode === 3 || this.greatCometTimer > 0) {
+                ambientColor = 'rgba(92, 16, 22, 0.32)';
+            } else if (woLight === 'night') {
+                ambientColor = 'rgba(12, 20, 38, 0.42)';
+            } else if (woLight === 'dusk') {
+                ambientColor = 'rgba(104, 38, 16, 0.24)';
             }
-            ctx.fillStyle = '#fef08a';
-            ctx.beginPath();
-            ctx.arc(w * 0.85, h * 0.14, 16, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#0f172a';
-            ctx.beginPath();
-            ctx.arc(w * 0.85 + 6, h * 0.14 - 3, 14, 0, Math.PI * 2);
-            ctx.fill();
-        } else if (this.lightingMode === 3 || this.greatCometTimer > 0) {
-            ctx.fillStyle = 'rgba(153, 27, 27, 0.24)';
-            ctx.fillRect(0, 0, w, h);
+
+            const effZoom = this._effZoom || (this.cam ? this.cam.zoom : 1);
+            const tiltS = this.cam ? this.cam.tiltScale : 0.72;
+            const shakeX = (this._physicsEngine && this._physicsEngine.camShakeIntensity > 0.1) ? this._physicsEngine.camShakeX : 0;
+            const shakeY = (this._physicsEngine && this._physicsEngine.camShakeIntensity > 0.1) ? this._physicsEngine.camShakeY : 0;
+            const toScreen = (wx, wy, wz = 0) => ({
+                x: w * 0.5 + (wrapDX(this.cam.x, wx) + shakeX) * effZoom,
+                y: h * 0.5 + ((wy - this.cam.y) + shakeY) * effZoom * tiltS - wz * effZoom
+            });
+
+            const emitters = [];
+            const pushLight = (wx, wy, wz, baseRad, tint, strength = 0.92, flickerId = 0) => {
+                if (emitters.length >= 48) return;
+                const sp = toScreen(wx, wy, wz);
+                const flick = 1 + Math.sin((this.time || 0) * 10.5 + flickerId * 1.7) * 0.07;
+                const rad = Math.max(12, Math.min(260, baseRad * effZoom * flick));
+                if (!Number.isFinite(sp.x) || !Number.isFinite(sp.y) || !Number.isFinite(rad)) return;
+                if (sp.x < -rad || sp.x > w + rad || sp.y < -rad || sp.y > h + rad) return;
+                emitters.push({ x: sp.x, y: sp.y, r: rad, tint, strength });
+            };
+
+            if (this.cam) {
+                if (this.oneRing && this.oneRing.dropped) {
+                    pushLight(this.oneRing.x, this.oneRing.y, 6, 95, 'rgba(250, 204, 21, 0.22)', 0.96, 1);
+                }
+                if (Array.isArray(this.fallingMeteors)) {
+                    for (let i = 0; i < this.fallingMeteors.length; i++) {
+                        const m = this.fallingMeteors[i];
+                        const mx = m.x + (m.targetX - m.x) * m.progress;
+                        const my = m.y + (m.targetY - m.y) * m.progress;
+                        pushLight(mx, my, 0, 155, 'rgba(249, 115, 22, 0.28)', 1.0, i + 7);
+                    }
+                }
+                if (Array.isArray(this.buildings)) {
+                    for (let i = 0; i < this.buildings.length; i++) {
+                        const b = this.buildings[i];
+                        if (!b || b._collapsed) continue;
+                        if (b.type === 'town_center' || b.type === 'forge' || b.type === 'kitchen' || b.type === 'shrine' || b.type === 'tower' || b.type === 'hut' || b.type === 'market') {
+                            const bRad = b.type === 'town_center' || b.type === 'forge' ? 130 : 95;
+                            const bTint = b.type === 'shrine' ? 'rgba(250, 204, 21, 0.16)' : 'rgba(251, 146, 60, 0.18)';
+                            pushLight(b.x, b.y, 16, bRad, bTint, 0.88, b.id || i);
+                        }
+                    }
+                }
+                const unitPools = [this.villagers, this.enemies];
+                for (let pIdx = 0; pIdx < unitPools.length; pIdx++) {
+                    const pool = unitPools[pIdx];
+                    if (!Array.isArray(pool)) continue;
+                    for (let i = 0; i < pool.length; i++) {
+                        const u = pool[i];
+                        if (!u || (u.hp ?? 0) <= 0) continue;
+                        if (u.hasOneRing) {
+                            pushLight(u.x, u.y, (u.z || 0) + 18, 125, 'rgba(250, 204, 21, 0.22)', 0.96, u.id || i);
+                        } else if (u.bender === 'fire' || u.bender === 'avatar') {
+                            pushLight(u.x, u.y, (u.z || 0) + 18, 105, 'rgba(249, 115, 22, 0.22)', 0.92, u.id || i);
+                        } else if (u.fightingStyle === 'phalanx' || u.fightingStyle === 'berserker' || u.role === 'soldier' || u.isT101s) {
+                            pushLight(u.x, u.y, (u.z || 0) + 16, 68, 'rgba(253, 186, 116, 0.14)', 0.78, u.id || i);
+                        }
+                    }
+                }
+                if (this._physicsEngine && Array.isArray(this._physicsEngine.groundDecals)) {
+                    const decals = this._physicsEngine.groundDecals;
+                    for (let i = 0; i < decals.length; i++) {
+                        const dec = decals[i];
+                        if (dec && dec.type === 'scorch' && dec.life > 0.3) {
+                            pushLight(dec.x, dec.y, 2, (dec.radius || 20) * 2.6, 'rgba(234, 88, 12, 0.18)', Math.min(0.8, dec.life / 4), i + 41);
+                        }
+                    }
+                }
+            }
+
+            // Cached offscreen darkness mask canvas (zero per-frame canvas allocations)
+            let usedMask = false;
+            if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+                if (!this._lightCanvas) {
+                    this._lightCanvas = document.createElement('canvas');
+                    this._lightCtx = this._lightCanvas.getContext ? this._lightCanvas.getContext('2d') : null;
+                }
+                if (this._lightCanvas && this._lightCtx) {
+                    if (this._lightCanvas.width !== w || this._lightCanvas.height !== h) {
+                        this._lightCanvas.width = w;
+                        this._lightCanvas.height = h;
+                    }
+                    const lctx = this._lightCtx;
+                    lctx.save();
+                    lctx.globalCompositeOperation = 'source-over';
+                    lctx.clearRect(0, 0, w, h);
+                    lctx.fillStyle = ambientColor;
+                    lctx.fillRect(0, 0, w, h);
+
+                    if (emitters.length > 0) {
+                        lctx.globalCompositeOperation = 'destination-out';
+                        for (let i = 0; i < emitters.length; i++) {
+                            const em = emitters[i];
+                            const g = lctx.createRadialGradient(em.x, em.y, em.r * 0.1, em.x, em.y, em.r);
+                            g.addColorStop(0, `rgba(0, 0, 0, ${em.strength.toFixed(2)})`);
+                            g.addColorStop(0.55, `rgba(0, 0, 0, ${(em.strength * 0.45).toFixed(2)})`);
+                            g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                            lctx.fillStyle = g;
+                            lctx.beginPath();
+                            lctx.arc(em.x, em.y, em.r, 0, Math.PI * 2);
+                            lctx.fill();
+                        }
+                    }
+                    lctx.restore();
+
+                    ctx.drawImage(this._lightCanvas, 0, 0);
+                    usedMask = true;
+                }
+            }
+            if (!usedMask) {
+                ctx.fillStyle = ambientColor;
+                ctx.fillRect(0, 0, w, h);
+            }
+
+            // Subtle warm additive bloom halos around torches, firebenders, hearths & One Ring
+            if (emitters.length > 0) {
+                ctx.save();
+                ctx.globalCompositeOperation = 'lighter';
+                for (let i = 0; i < emitters.length; i++) {
+                    const em = emitters[i];
+                    const bg = ctx.createRadialGradient(em.x, em.y, 0, em.x, em.y, em.r * 0.72);
+                    bg.addColorStop(0, em.tint);
+                    bg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                    ctx.fillStyle = bg;
+                    ctx.beginPath();
+                    ctx.arc(em.x, em.y, em.r * 0.72, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+
+            // Twinkling stars & crescent moon during Starlit Night
+            if (this.lightingMode === 2) {
+                ctx.fillStyle = 'rgba(248, 250, 252, 0.75)';
+                for (let i = 0; i < 36; i++) {
+                    const sx = ((i * 211 + 47) % 997) / 997 * w;
+                    const sy = ((i * 137 + 23) % 991) / 991 * (h * 0.35);
+                    const tw = 0.7 + 0.6 * Math.sin(this.time * 3 + i);
+                    ctx.fillRect(sx, sy, tw * 2, tw * 2);
+                }
+                ctx.fillStyle = '#fef08a';
+                ctx.beginPath();
+                ctx.arc(w * 0.85, h * 0.14, 16, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#0f172a';
+                ctx.beginPath();
+                ctx.arc(w * 0.85 + 6, h * 0.14 - 3, 14, 0, Math.PI * 2);
+                ctx.fill();
+            }
         }
 
         // HD-2D Cinematic Vignette & Warm Bloom
@@ -1217,13 +1500,6 @@ export const rendererMethods = {
             ctx.strokeStyle = 'rgba(192, 132, 252, 0.55)';
             ctx.lineWidth = 6;
             ctx.strokeRect(3, 3, w - 6, h - 6);
-        }
-    
-        // Post-entity WorldOrder dusk/night lighting tint so buildings & units are lit coherently
-        const woLight = this._worldOrder?.lightingMode;
-        if (woLight === 'dusk' || woLight === 'night') {
-            ctx.fillStyle = woLight === 'dusk' ? 'rgba(124, 45, 18, 0.18)' : 'rgba(15, 23, 42, 0.34)';
-            ctx.fillRect(0, 0, w, h);
         }
 
         // Dynamic Planetary Weather Overlay (Monsoon, Volcanic Ash, Blizzard, Ring Eclipse)

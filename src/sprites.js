@@ -2012,7 +2012,7 @@ export class VillagerSpriteBank {
     ctx.restore();
   }
 
-  drawGameUnit(ctx, unit, dx, sy, invTilt = 1, isEnemy = false, gameTime = 0, showBadges = true) {
+  drawGameUnit(ctx, unit, dx, sy, invTilt = 1, isEnemy = false, gameTime = 0, showBadges = true, lightingMode = 0) {
     if (unit.isBoss) {
       this.drawWorldBoss(ctx, unit, dx, sy, invTilt, gameTime);
       return;
@@ -2081,8 +2081,24 @@ export class VillagerSpriteBank {
       ctx.globalAlpha = 0.68 + Math.sin(gameTime * 12 + (unit.id || 0)) * 0.15;
     }
 
-    // Subtle water reflection beneath swimming / surfing units
+    // Subtle water reflection & Kelvin V-wake ripples beneath swimming / surfing units
     if (unit._inRiverWater || unit.inWater) {
+      const swimSpd = Math.hypot(unit.vx || 0, unit.vy || 0);
+      if (swimSpd > 8) {
+        const heading = Math.atan2(unit.vy || 0, unit.vx || 1);
+        const wakeLen = Math.min(26, 10 + swimSpd * 0.14) * baseScale;
+        ctx.save();
+        ctx.rotate(heading);
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.52)';
+        ctx.lineWidth = 1.4;
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(4 * baseScale, 0);
+          ctx.lineTo(-wakeLen, side * wakeLen * 0.36);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
       ctx.save();
       ctx.globalAlpha = 0.20;
       ctx.scale(1, -0.42);
@@ -2093,20 +2109,43 @@ export class VillagerSpriteBank {
       ctx.restore();
     }
 
-    // Directional sun-shifted ground shadow
-    const sunShiftX = Math.cos(gameTime * 0.08) * 3.5 * baseScale;
+    // Sun-angle stretched ground shadow synchronized with lightingMode (0=Noon, 1=Sunset, 2=Night, 3=Blood Moon)
+    let sunShiftX = Math.cos(gameTime * 0.08) * 3.5 * baseScale;
+    let shadowStretchX = 1.0;
+    let shadowAlphaBase = 0.28;
+    if (lightingMode === 1) {
+      sunShiftX = -7.5 * baseScale;
+      shadowStretchX = 1.48;
+      shadowAlphaBase = 0.34;
+    } else if (lightingMode === 2 || lightingMode === 3) {
+      sunShiftX = 5.5 * baseScale;
+      shadowStretchX = 1.28;
+      shadowAlphaBase = 0.24;
+    }
     const shadowShrink = Math.max(0.32, 1 - Math.abs(Math.min(0, hoverOffset)) / 95);
-    ctx.fillStyle = `rgba(10, 14, 18, ${(0.28 * shadowShrink).toFixed(3)})`;
+    ctx.fillStyle = `rgba(10, 14, 18, ${(shadowAlphaBase * shadowShrink).toFixed(3)})`;
     ctx.beginPath();
-    ctx.ellipse(sunShiftX, 2.5, 11.5 * baseScale * shadowShrink, 4.8 * baseScale * shadowShrink, 0, 0, Math.PI * 2);
+    ctx.ellipse(sunShiftX, 2.5, 11.5 * baseScale * shadowShrink * shadowStretchX, 4.8 * baseScale * shadowShrink, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.translate(0, hoverOffset);
 
-    // Velocity-driven acceleration lean & elastic squash-and-stretch
-    const speedLean = Math.max(-0.12, Math.min(0.12, ((unit.vx || 0) / 360)));
-    ctx.rotate(speedLean);
-    ctx.scale(unit._squashX, unit._squashY);
+    // BPM-driven idle breathing + slope/acceleration lean + 3-phase attack windup/recoil
+    const bpm = Math.max(48, Math.min(180, unit.heartRate || 72));
+    const breathPhase = Math.sin(gameTime * (bpm / 60) * Math.PI * 2 + (unit.id || 0) * 0.7);
+    const breathAmp = animState === 'idle' ? 0.034 : 0.015;
+    const breathX = 1 - breathPhase * breathAmp * 0.45;
+    const breathY = 1 + breathPhase * breathAmp;
+
+    const baseLean = typeof unit._accelLean === 'number'
+      ? unit._accelLean
+      : Math.max(-0.12, Math.min(0.12, ((unit.vx || 0) / 360)));
+    const fSign = facingRight ? 1 : -1;
+    const windupLean = (unit._attackWindup || 0) > 0 ? -(unit._attackWindup / 0.14) * 0.22 * fSign : 0;
+    const followLean = (unit.swingAnim || 0) > 0.22 && !windupLean ? 0.14 * fSign : 0;
+    const totalLean = Math.max(-0.32, Math.min(0.32, baseLean + windupLean + followLean));
+    ctx.rotate(totalLean);
+    ctx.scale(unit._squashX * breathX, unit._squashY * breathY);
 
     // Verlet flowing cloak ribbon behind Ring-bearer & Elemental Benders
     if ((unit.hasOneRing || unit.bender) && Array.isArray(unit._cloakNodes) && unit._cloakNodes.length >= 3) {
@@ -2248,6 +2287,22 @@ export class VillagerSpriteBank {
     }
 
     drawUnitCombatAndBendingFX(ctx, unit, facingRight, baseScale, gameTime);
+
+    // Wet dripping droplets for ~3.2s after wading out of the river
+    if ((unit._wetTimer || 0) > 0 && !unit._inRiverWater && !unit.inWater) {
+      const wetAlpha = Math.min(0.82, (unit._wetTimer || 0) / 1.5);
+      ctx.save();
+      ctx.fillStyle = `rgba(125, 211, 252, ${wetAlpha.toFixed(3)})`;
+      for (let dIdx = 0; dIdx < 3; dIdx++) {
+        const dropCycle = ((gameTime * 2.8 + (unit.id || 0) * 0.37 + dIdx * 0.33) % 1);
+        const dropX = (dIdx - 1) * 5.2 * baseScale;
+        const dropY = (-24 + dropCycle * 26) * baseScale;
+        ctx.beginPath();
+        ctx.arc(dropX, dropY, 1.45 * baseScale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     if (unit.hp < unit.maxHp || unit.hasOneRing) {
       const hpRatio = Math.max(0, Math.min(1, (unit.hp || 1) / (unit.maxHp || 1)));

@@ -34,8 +34,10 @@ export function installIsometricGraphicsUpgrade(targetClassOrInstance) {
   const footpaths = new PlanetaryFootpathOverlay({ cellSize: 28 });
   const combatVFX = new CombatAndPowersVFXRenderer();
   const physicsEngine = new SovereignPhysicsEngine();
-const worldOrder = new SovereignWorldOrderEngine();
+  const worldOrder = new SovereignWorldOrderEngine();
   worldOrder.labelMode = 'minimal';
+  proto._physicsEngine = physicsEngine;
+  proto._worldOrder = worldOrder;
   const origHandleUnitDeath = proto.handleUnitDeath;
   if (typeof origHandleUnitDeath === 'function') {
     proto.handleUnitDeath = function (unit, ...rest) {
@@ -163,6 +165,7 @@ const worldOrder = new SovereignWorldOrderEngine();
     for (const fnName of ['constructBuilding', 'buildFromBlueprint']) { const origFn = proto[fnName]; if (typeof origFn === 'function') { proto[fnName] = function (...args) { this._playerManualBuildWindow = 0.5; return origFn.apply(this, args); }; } }
     proto.update = function (dt) {
       this._worldOrder = worldOrder;
+      this._physicsEngine = physicsEngine;
       const safeDt = Number.isFinite(dt) ? Math.min(0.05, Math.max(0.001, dt)) : 0.016;
       if ((this._playerManualBuildWindow || 0) > 0) this._playerManualBuildWindow = Math.max(0, this._playerManualBuildWindow - safeDt);
       if (this.simSpeed === 0) {
@@ -282,8 +285,14 @@ return result;
       if (target && !target.invincible && reflex !== 'blocked') {
         const lift = Math.min(280, Math.max(65, scaledForce * 0.72));
         target.vz = Math.max(target.vz || 0, lift);
-        if (force >= 120) { worldOrder.resolveAnatomicalHitZone(this, null, target, Math.round(force * 0.14)); } if (force >= 220) {
-          physicsEngine.addCameraShake(Math.min(10, force / 45));
+        if (force >= 120) { worldOrder.resolveAnatomicalHitZone(this, null, target, Math.round(force * 0.14)); }
+        if (force >= 220) {
+          physicsEngine.addDirectionalShake(
+            Math.min(10, force / 45),
+            wrapDX(fromX, target.x),
+            target.y - fromY,
+            force >= 260 ? Math.min(0.036, (force - 220) * 0.00022) : 0
+          );
         }
       }
     };
@@ -292,6 +301,8 @@ return result;
   const origRenderTerrain = proto.renderContinentsAndRiver;
   if (typeof origRenderTerrain === 'function') {
     proto.renderContinentsAndRiver = function (ctx, invTilt) {
+      this._physicsEngine = physicsEngine;
+      this._worldOrder = worldOrder;
       if (physicsEngine.camShakeIntensity > 0.1) {
         ctx.translate(physicsEngine.camShakeX, physicsEngine.camShakeY);
       }
@@ -410,6 +421,11 @@ return result;
       ctx.restore();
     }
 
+    const effectiveLightMode =
+      (this.lightingMode === 2 || this.lightingMode === 3) ? this.lightingMode :
+      (worldOrder.lightingMode === 'night') ? 2 :
+      (worldOrder.lightingMode === 'dusk' || this.lightingMode === 1) ? 1 : 0;
+
     villagerBank.drawGameUnit(
       ctx,
       unit,
@@ -418,7 +434,8 @@ return result;
       invTilt,
       isEnemy,
       this.time || 0,
-      this.showFloatingBadges !== false
+      this.showFloatingBadges !== false,
+      effectiveLightMode
     );
     worldOrder.drawUnitOverlay(ctx, unit, dx, sy, invTilt, this.time || 0); if (this.showFloatingBadges !== false && (((unit._consequenceTimer || 0) > 0 && unit._consequenceTag) || (isEnemy ? unit._motiveBadge : unit._roleBadge))) {
 ctx.save();
@@ -559,18 +576,20 @@ if (leanAngle) ctx.restore();
 };
 
   proto.drawResourceNode = function (ctx, node, dx, sy, invTilt) {
-const isTree = node && (node.type === 'wood' || node.type === 'tree' || node.kind === 'tree');
-  if (isTree && ctx) {
-    const sway = Math.sin((this.time || 0) * 2.4 + (node.x || 0) * 0.04) * Math.min(0.14, 0.03 + ((worldOrder && worldOrder.windSpeed) || 12) * 0.0025);
-    ctx.save();
-    ctx.translate(dx, sy);
-    ctx.rotate(sway);
-    ctx.translate(-dx, -sy);
-    envBank.drawGameResourceNode(ctx, node, dx, sy, invTilt, this.time || 0);
-    ctx.restore();
-  } else {
-    envBank.drawGameResourceNode(ctx, node, dx, sy, invTilt, this.time || 0);
-  }
+    const isTree = node && (node.type === 'wood' || node.type === 'tree' || node.kind === 'tree');
+    if (isTree && ctx) {
+      const ambient = Math.sin((this.time || 0) * 2.2 + (node.x || 0) * 0.04) * Math.min(0.08, 0.02 + ((worldOrder && worldOrder.windSpeed) || 12) * 0.0018);
+      const springAngle = typeof node._springAngle === 'number' ? node._springAngle : ambient;
+      const totalRot = Math.max(-0.42, Math.min(0.42, springAngle + ambient * 0.35));
+      ctx.save();
+      ctx.translate(dx, sy);
+      ctx.rotate(totalRot);
+      ctx.translate(-dx, -sy);
+      envBank.drawGameResourceNode(ctx, node, dx, sy, invTilt, this.time || 0);
+      ctx.restore();
+    } else {
+      envBank.drawGameResourceNode(ctx, node, dx, sy, invTilt, this.time || 0);
+    }
   };
 
   proto.drawSiegeEngine = function (ctx, s, sx, sy, invTilt) {

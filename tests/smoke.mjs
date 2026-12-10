@@ -59,7 +59,7 @@ class MockGrad {
   }
 }
 class MockCtx {
-  constructor() { this._depth = 0; }
+  constructor() { this._depth = 0; this.globalCompositeOperation = 'source-over'; }
   _chk(args) {
     for (let i = 0; i < args.length; i++) {
       if (typeof args[i] === 'number' && !Number.isFinite(args[i])) canvasNaNs++;
@@ -294,8 +294,10 @@ game.resources.wood = 500;
 game.resources.stone = 500;
 const bBefore = game.buildings.length;
 game.constructBuilding('hut');
+const builtHut = game.buildings[game.buildings.length - 1];
+const addedHut = game.buildings.length === bBefore + 1 && builtHut?.type === 'hut';
 for (let i = 0; i < 10; i++) game.update(0.05);
-assert(game.buildings.length === bBefore + 1, 'Player-constructed building persists across frames');
+assert(addedHut && game.buildings.includes(builtHut), 'Player-constructed building persists across frames');
 
 const b0 = game.buildings[0];
 const uTest = game.villagers.find(v => !v.isT101s) || game.villagers[0];
@@ -317,8 +319,8 @@ assert(game.applyWorldState({}) === false && game.applyWorldState([]) === false,
 game.applyWorldState({ ageLevel: 999, resources: { food: 100, wood: 100, stone: 100, gold: 100, weapons: 5 } });
 assert(game.ageLevel === 3, 'applyWorldState clamps out-of-range ageLevel');
 
-// 13. Shadow clone expiry drops One Ring
-const clone = game.createVillager(820, 2310, 'Clone-CI', false);
+// 13. Shadow clone expiry drops One Ring (spawned away from village crowd so no bystander immediately re-equips it)
+const clone = game.createVillager(28000, 2400, 'Clone-CI', false);
 clone.isShadowClone = true;
 clone.cloneLife = 0.01;
 game.villagers.push(clone);
@@ -410,6 +412,205 @@ game.cam.zoom = 0.08;
 const t0 = Date.now();
 game.render();
 assert(Date.now() - t0 < 250, 'Low-zoom (0.08) render completes quickly without footpath freeze');
+game.cam.zoom = 1.04;
+
+// 19. Spring-damper reactive trees + drifting leaves
+{
+  const pe = game._physicsEngine;
+  const tree = game.resourcesNodes.find(n => n && (n.type === 'wood' || n.type === 'tree' || n.kind === 'tree'));
+  if (tree) {
+    game.cam.x = tree.x;
+    game.cam.y = tree.y;
+    tree._springAngle = 0;
+    tree._springVel = 0;
+    const leavesBefore = pe.leafParticles.length;
+    pe.impulseTreesRadial(game, tree.x - 25, tree.y, 160, 2.0);
+    pe.spawnTreeLeaves(tree.x, tree.y - 24, 15, 2);
+    pe.stepSpringTrees(game, 0.016, game.villagers);
+    const displaced = Math.abs(tree._springAngle || 0);
+    for (let s = 0; s < 40; s++) pe.stepSpringTrees(game, 0.016, game.villagers);
+    assert(
+      displaced > 0.01 && Number.isFinite(tree._springAngle) && pe.leafParticles.length > leavesBefore,
+      `Spring-damper trees deflect (${displaced.toFixed(3)} rad), oscillate stably, and shed leaves`
+    );
+  }
+}
+
+// 20. Airbending vortex physically curves arrows mid-flight
+{
+  const pe = new SovereignPhysicsEngine();
+  const airUnit = game.createVillager(1000, 2300, 'AirMaster', false);
+  airUnit.bender = 'air';
+  pe.spawnAirVortex(game, airUnit);
+  const arrow = { x: 1050, y: 2300, z: 20, vx: -180, vy: 0, vz: 20, angle: Math.PI, owner: 'enemy', trail: [] };
+  const savedProj = game.projectiles;
+  game.projectiles = [arrow];
+  const vyBefore = arrow.vy;
+  for (let s = 0; s < 8; s++) pe.stepWorldPhysics(game, 0.016, null);
+  game.projectiles = savedProj;
+  assert(
+    Math.abs(arrow.vy - vyBefore) > 5 && Number.isFinite(arrow.vx) && Number.isFinite(arrow.vy),
+    `Airbending vortex curves incoming parabolic arrow (Δvy=${(arrow.vy - vyBefore).toFixed(1)})`
+  );
+}
+
+// 21. Earthbending 3D ballistic rock boulder shatter + ground crack decal
+{
+  const pe = new SovereignPhysicsEngine();
+  const ebUnit = game.createVillager(1100, 2320, 'EarthMaster', false);
+  ebUnit.bender = 'earth';
+  pe.triggerEarthbenderSeismicStomp(game, ebUnit);
+  const spawnedBoulder = pe.earthBoulders.length > 0;
+  for (let s = 0; s < 90 && pe.earthBoulders.length > 0; s++) pe.stepWorldPhysics(game, 0.02, null);
+  const hasCrack = pe.groundDecals.some(d => d.type === 'crack');
+  assert(
+    spawnedBoulder && pe.rockDebris.length > 0 && hasCrack,
+    'Earthbending boulder launches in 3D and shatters into rock debris + crack decal'
+  );
+}
+
+// 22. Water+Fire -> Steam, Hydro-Shield Arrow->Ice deflection, Wet+Lightning -> Chain shock
+{
+  const pe = new SovereignPhysicsEngine();
+  const wb = game.createVillager(1200, RIVER_Y + 90, 'WaterMaster', false);
+  wb.bender = 'water';
+  wb.facing = 1;
+  pe.spawnGroundDecal(1225, RIVER_Y + 90, 'scorch', 22);
+  pe.spawnWaterSourceStream(game, wb);
+  const hasStream = pe.waterStreams.length > 0;
+  const hasSteam = pe.smokePuffs.some(p => p.isSteam);
+  assert(hasStream && hasSteam, 'Waterbending source stream extinguishes scorch decal into rising steam clouds');
+
+  // Hydro-shield arrow -> ice shards deflection
+  wb.blockAnim = 0.6;
+  const savedVillagers = game.villagers;
+  const savedProj = game.projectiles;
+  game.villagers = [wb];
+  game.projectiles = [{ x: wb.x + 12, y: wb.y, z: 16, vx: -140, vy: 0, vz: 0, owner: 'enemy', trail: [] }];
+  pe.stepWorldPhysics(game, 0.016, null);
+  const deflected = game.projectiles.length === 0 && pe.iceShards.length >= 4;
+  game.villagers = savedVillagers;
+  game.projectiles = savedProj;
+  assert(deflected, 'Waterbender hydro-shield shatters incoming hostile arrow into ice shards');
+
+  // Wet + Lightning mastery chain electrocution
+  const fb = game.createVillager(1300, 2300, 'FireMaster', false);
+  fb.bender = 'fire';
+  fb.subElement = 'lightning';
+  const wetFoe = game.createEnemyRaider(1350, 2300, 'WetRaider', false, null);
+  wetFoe._wetTimer = 2.8;
+  wetFoe.invincible = false;
+  const hpBefore = wetFoe.hp;
+  game.enemies.push(wetFoe);
+  game.spatialGrid.clear();
+  game.spatialGrid.insert(fb);
+  game.spatialGrid.insert(wetFoe);
+  pe.spawnFireConvection(game, fb);
+  assert(
+    pe.chainLightningArcs.length > 0 && wetFoe.hp < hpBefore,
+    `Fire/Lightning + Wet foe chains electrocution arc (HP ${hpBefore} -> ${wetFoe.hp})`
+  );
+  game.enemies = game.enemies.filter(e => e !== wetFoe);
+}
+
+// 23. 5-point Verlet stick-ragdoll death physics
+{
+  const victim = game.createEnemyRaider(960, 2300, 'RagdollTest', false, null);
+  victim.kx = 150; victim.ky = -35; victim.z = 12;
+  const prevCount = game.dyingUnits.length;
+  game.handleUnitDeath(victim, 'Verlet test', null, true);
+  const rag = game.dyingUnits[game.dyingUnits.length - 1];
+  const hasNodes = game.dyingUnits.length > prevCount && Array.isArray(rag?.nodes) && rag.nodes.length === 5;
+  for (let s = 0; s < 25; s++) game.update(0.02);
+  const nodesFinite = hasNodes && rag.nodes.every(n => Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.z) && n.z >= 0);
+  assert(hasNodes && nodesFinite, '5-point Verlet stick-ragdoll simulates and settles with finite node coordinates');
+}
+
+// 24. Wall-slam knockback reflection, stone chips & impact damage
+{
+  const bWall = game.buildings[0];
+  const slammer = game.createEnemyRaider(bWall.x + (bWall.radius || 32) + 4, bWall.y, 'WallSlamTest', false, null);
+  slammer.skySoar = false; slammer.z = 0; slammer.invincible = false;
+  slammer.kx = -210; slammer.ky = 0;
+  slammer.hp = 120;
+  const hpBefore = slammer.hp;
+  const chipsBefore = game._physicsEngine.rockDebris.length;
+  game.enemies.push(slammer);
+  game.spatialGrid.clear();
+  bWall._isBuilding = true;
+  game.spatialGrid.insert(bWall);
+  game._worldOrder.enforceSolidBuildingCollisions(game, 0.016);
+  const reflected = slammer.kx > 0;
+  const damaged = slammer.hp < hpBefore;
+  const chipped = game._physicsEngine.rockDebris.length > chipsBefore;
+  game.enemies = game.enemies.filter(e => e !== slammer);
+  assert(
+    reflected && damaged && chipped && (bWall._hitShake || 0) > 0,
+    `Wall-slam reflects knockback (kx=${slammer.kx.toFixed(1)}), shakes building, spawns chips & deals impact damage`
+  );
+}
+
+// 25. Multi-piece 3D building collapse debris
+{
+  const dummyBldg = { id: 999001, type: 'hut', name: 'Test Hut', x: 920, y: 2340, radius: 30, hp: 0, maxHp: 400 };
+  game.buildings.push(dummyBldg);
+  const debBefore = game._worldOrder.collapseDebris.length;
+  game._worldOrder.triggerStructureCollapse(game, dummyBldg, 'SiegeTest');
+  const spawnedPieces = game._worldOrder.collapseDebris.length - debBefore;
+  for (let s = 0; s < 20; s++) game._worldOrder.stepWorldOrderAndLifecycle(game, 0.02);
+  const allFinite = game._worldOrder.collapseDebris.every(d => Number.isFinite(d.x) && Number.isFinite(d.y) && Number.isFinite(d.z) && d.z >= 0);
+  assert(spawnedPieces >= 10 && allFinite, `Building collapse spawns ${spawnedPieces} tumbling 3D debris pieces with finite physics`);
+}
+
+// 26. Directional camera recoil, zoom-punch & nighttime dynamic light-pool mask across all lighting modes
+{
+  const pe = game._physicsEngine;
+  pe.addDirectionalShake(10, 1, 0, 0.05);
+  const punchStart = pe.camZoomPunch;
+  for (let s = 0; s < 35; s++) pe.stepWorldPhysics(game, 0.016, null);
+  assert(punchStart > 0.04 && Math.abs(pe.camZoomPunch) < punchStart, 'Directional camera shake + zoom-punch springs and decays cleanly');
+
+  // Ensure heavy load on bridge + visible War Galley + firebender + scorch decal + dropped ring during night renders
+  if (game.stoneBridges.length > 0 && game.villagers[0]) {
+    const br = game.stoneBridges[0];
+    game.cam.x = br.x;
+    game.cam.y = RIVER_Y;
+    game.villagers[0].x = br.x;
+    game.villagers[0].y = RIVER_Y;
+    game.villagers[0].bender = 'fire';
+    game.villagers[0].mountType = 'mammoth';
+    game.villagers[0]._wetTimer = 2.4;
+    pe.spawnGroundDecal(br.x + 20, RIVER_Y + 60, 'scorch', 24);
+  }
+  canvasNaNs = 0;
+  let maskCanvasRef = null;
+  let maskReused = true;
+  const modes = [
+    [0, 'day'],
+    [1, 'dusk'],
+    [2, 'night'],
+    [3, 'night'],
+  ];
+  for (const [lm, woLm] of modes) {
+    game.lightingMode = lm;
+    game._worldOrder.lightingMode = woLm;
+    game.ctx._depth = 0;
+    if (game._lightCtx) game._lightCtx._depth = 0;
+    game.render();
+    if (game.ctx._depth !== 0) canvasNaNs++;
+    if (game._lightCtx && game._lightCtx._depth !== 0) canvasNaNs++;
+    if (game._lightCanvas) {
+      if (!maskCanvasRef) maskCanvasRef = game._lightCanvas;
+      else if (maskCanvasRef !== game._lightCanvas) maskReused = false;
+    }
+  }
+  game.lightingMode = 0;
+  game._worldOrder.lightingMode = 'day';
+  assert(
+    canvasNaNs === 0 && maskCanvasRef !== null && maskReused,
+    `Night/dusk dynamic light pools, bridge flex & wakes render cleanly across all 4 lighting modes with 0 NaNs and cached mask reuse`
+  );
+}
 
 log(`\n=== SMOKE SUITE: ${passed} passed, ${failed} failed ===`);
 if (failed > 0) {

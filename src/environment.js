@@ -459,7 +459,8 @@ export class EnvironmentSpriteBank {
 
   drawIsometricBridge(ctx, bx, rY, invTilt = 1, timeSec = 0, hasHeavyLoad = false) {
     ctx.save();
-    const loadFlex = hasHeavyLoad ? Math.sin(timeSec * 4) * 1.6 : 0; ctx.translate(bx, rY + loadFlex);
+    const sagAmount = hasHeavyLoad ? (2.6 + Math.sin(timeSec * 6.5) * 1.1) : 0;
+    ctx.translate(bx, rY + sagAmount * 0.45);
 
     const halfW = 44;
     const halfH = 64;
@@ -469,9 +470,9 @@ export class EnvironmentSpriteBank {
 
     const pierYs = [-halfH + 8, -18, 18, halfH - 12];
     for (const py of pierYs) {
-      const ripple = Math.sin(timeSec * 2.6 + py * 0.1) * 2;
-      ctx.strokeStyle = 'rgba(186, 230, 253, 0.35)';
-      ctx.lineWidth = 1.2;
+      const ripple = Math.sin(timeSec * 2.6 + py * 0.1) * 2 + (hasHeavyLoad ? 2.5 : 0);
+      ctx.strokeStyle = hasHeavyLoad ? 'rgba(224, 242, 254, 0.55)' : 'rgba(186, 230, 253, 0.35)';
+      ctx.lineWidth = hasHeavyLoad ? 1.6 : 1.2;
       ctx.beginPath();
       ctx.ellipse(-halfW - 2, py + 4, 8 + ripple, 4, 0, 0, Math.PI * 2);
       ctx.ellipse(halfW + 2, py + 4, 8 + ripple, 4, 0, 0, Math.PI * 2);
@@ -523,10 +524,20 @@ export class EnvironmentSpriteBank {
     ctx.strokeStyle = 'rgba(42, 20, 5, 0.55)';
     ctx.lineWidth = 1;
     for (let py = -halfH + 13; py <= halfH - 10; py += 6) {
+      const spanT = 1 - Math.abs(py) / Math.max(1, halfH - 8);
+      const plankDip = sagAmount * spanT * 1.15;
       ctx.beginPath();
       ctx.moveTo(-halfW + 2, py);
-      ctx.lineTo(halfW - 2, py);
+      ctx.quadraticCurveTo(0, py + plankDip, halfW - 2, py);
       ctx.stroke();
+    }
+    if (hasHeavyLoad) {
+      const dustPhase = (timeSec * 4.2) % 1;
+      ctx.fillStyle = `rgba(214, 195, 165, ${((1 - dustPhase) * 0.42).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(-halfW + 6, 4 + dustPhase * 8, 3 + dustPhase * 5, 0, Math.PI * 2);
+      ctx.arc(halfW - 6, -4 + dustPhase * 8, 3 + dustPhase * 5, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.fillStyle = 'rgba(120, 113, 108, 0.28)';
@@ -571,21 +582,43 @@ export class EnvironmentSpriteBank {
     const bob = Math.sin(phase * 0.7) * 1.6;
 
     ctx.save();
-    for (let i = 0; i < 4; i++) {
-      const wakeT = (timeSec * 1.4 + i * 0.25) % 1;
-      const wx = -dir * (26 + wakeT * 36);
-      const spread = 6 + wakeT * 12;
-      const alpha = (1 - wakeT) * 0.42;
-      ctx.strokeStyle = `rgba(186, 230, 253, ${alpha.toFixed(3)})`;
-      ctx.lineWidth = 1.8;
+    // Kelvin 19.5° V-wake chevron arms & trailing crests
+    const wakeLen = 58 + Math.min(34, speed * 0.7);
+    const wakeSpread = wakeLen * 0.35;
+    for (let arm = -1; arm <= 1; arm += 2) {
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.48)';
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
-      ctx.ellipse(wx, 6, 8 + wakeT * 10, spread * 0.45, 0, 0, Math.PI * 2);
+      ctx.moveTo(dir * 32, 6);
+      ctx.quadraticCurveTo(
+        -dir * wakeLen * 0.35,
+        6 + arm * wakeSpread * 0.48 + Math.sin(timeSec * 7 + arm) * 1.4,
+        -dir * wakeLen,
+        6 + arm * wakeSpread
+      );
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.28)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(dir * 20, 6);
+      ctx.lineTo(-dir * (wakeLen * 0.85), 6 + arm * wakeSpread * 0.62);
       ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(224, 242, 254, 0.65)';
-    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      const wakeT = (timeSec * 1.4 + i * 0.25) % 1;
+      const wx = -dir * (24 + wakeT * (wakeLen * 0.72));
+      const spread = 5 + wakeT * (wakeSpread * 0.55);
+      const alpha = (1 - wakeT) * 0.44;
+      ctx.strokeStyle = `rgba(186, 230, 253, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.ellipse(wx, 6, 7 + wakeT * 9, spread * 0.42, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(240, 249, 255, 0.78)';
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.arc(dir * 34, 5 + bob * 0.4, 7, dir > 0 ? -0.8 : Math.PI - 0.8, dir > 0 ? 0.8 : Math.PI + 0.8);
+    ctx.arc(dir * 34, 5 + bob * 0.4, 7.5, dir > 0 ? -0.85 : Math.PI - 0.85, dir > 0 ? 0.85 : Math.PI + 0.85);
     ctx.stroke();
     ctx.restore();
 
