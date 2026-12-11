@@ -8,6 +8,7 @@ import {
   wrapX,
   wrapDX,
 } from './constants.js';
+import { blenderAssets } from './blender_assets.js';
 
 export class EarthBiomeRenderer {
   constructor() {
@@ -15,6 +16,8 @@ export class EarthBiomeRenderer {
     this.biomeStampCache = new Map();
   }
   getBiomeStampCanvas(key) {
+    const bTile = blenderAssets.getBiomeTile(key);
+    if (bTile) return bTile;
     if (this.biomeStampCache.has(key)) return this.biomeStampCache.get(key);
     const size = 256;
     const half = size * 0.5;
@@ -55,6 +58,8 @@ export class EarthBiomeRenderer {
 
 
   getMountainPeakCanvas(biomeType = 'grassland') {
+    const bPeak = blenderAssets.getMountainPeak(biomeType);
+    if (bPeak) return bPeak;
     if (this.peakCache.has(biomeType)) return this.peakCache.get(biomeType);
 
     const w = 140;

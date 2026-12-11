@@ -612,6 +612,114 @@ game.cam.zoom = 1.04;
   );
 }
 
+// 27. Blender HD-2D Asset Pack: graceful fallback + faction-mask compositing + full render pass
+{
+  const ba = game._blenderAssets;
+  assert(ba && ba.getUnitAtlas('#2e6fd9') === null, 'BlenderAssetPack falls back cleanly to procedural art when no pack is baked');
+
+  const mkMockImg = (w, h) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.naturalWidth = w;
+    c.naturalHeight = h;
+    c.complete = true;
+    return c;
+  };
+  const states = ['idle', 'walk', 'chop', 'build', 'attack', 'dodge', 'block', 'bend_cast', 'swim', 'water_surf', 'earth_stomp', 'air_levitate', 'air_flight', 'fire_kata', 'fire_jet'];
+  const dirs = ['SE', 'SW', 'NE', 'NW'];
+  const rows = [];
+  for (const st of states) for (const d of dirs) rows.push({ state: st, dir: d, frames: 6 });
+
+  const mockManifest = {
+    version: 1,
+    units: { base: 'units/base.png', mask: 'units/mask.png', cellWidth: 128, cellHeight: 128, drawWidth: 58, drawHeight: 58, footOffsetY: 9, rows },
+    bosses: {
+      mammoth: { file: 'bosses/mammoth.png', cellWidth: 192, cellHeight: 192, drawWidth: 134, drawHeight: 134, frames: 6, fps: 8, directions: dirs },
+      magma_behemoth: { file: 'bosses/magma.png', cellWidth: 192, cellHeight: 192, drawWidth: 134, drawHeight: 134, frames: 6, fps: 8, directions: dirs },
+      leviathan: { file: 'bosses/lev.png', cellWidth: 192, cellHeight: 192, drawWidth: 134, drawHeight: 134, frames: 6, fps: 8, directions: dirs },
+      thunder_roc: { file: 'bosses/roc.png', cellWidth: 192, cellHeight: 192, drawWidth: 134, drawHeight: 134, frames: 6, fps: 8, directions: dirs },
+    },
+    buildings: {
+      town_center: { file: 'buildings/tc.png', mask: 'buildings/tc_mask.png', drawX: -64, drawY: -102, drawWidth: 128, drawHeight: 120 },
+      hut: { file: 'buildings/hut.png', mask: 'buildings/hut_mask.png', drawX: -64, drawY: -102, drawWidth: 128, drawHeight: 120 },
+    },
+    collapses: {
+      stone: { file: 'collapses/stone.png', frames: 12, cellWidth: 160, cellHeight: 160, drawWidth: 144, drawHeight: 144 },
+    },
+    props: {
+      tree_oak: { file: 'props/oak.png', drawX: -32, drawY: -68, drawWidth: 64, drawHeight: 76 },
+      tree_pine: { file: 'props/pine.png', drawX: -32, drawY: -68, drawWidth: 64, drawHeight: 76 },
+      ore_stone: { file: 'props/stone.png', drawX: -22, drawY: -26, drawWidth: 44, drawHeight: 34 },
+      ore_gold: { file: 'props/gold.png', drawX: -22, drawY: -26, drawWidth: 44, drawHeight: 34 },
+      war_galley: { file: 'props/galley.png', drawX: -54, drawY: -56, drawWidth: 108, drawHeight: 72 },
+      trebuchet: { file: 'props/treb.png', drawX: -40, drawY: -56, drawWidth: 80, drawHeight: 64 },
+      battering_ram: { file: 'props/ram.png', drawX: -40, drawY: -54, drawWidth: 80, drawHeight: 62 },
+    },
+    biomes: { grassland: { file: 'biomes/grass.png' }, forest: { file: 'biomes/forest.png' } },
+    mountains: { grassland: { file: 'mountains/grass.png' } },
+    vfx: {
+      fire_burst: { file: 'vfx/fire.png', cols: 4, rows: 4, frames: 16, cellWidth: 128, cellHeight: 128 },
+      ring_shockwave: { file: 'vfx/ring.png', cols: 4, rows: 4, frames: 16, cellWidth: 128, cellHeight: 128 },
+    },
+  };
+  const preloaded = {
+    'units:base': mkMockImg(1024, 7680),
+    'units:mask': mkMockImg(1024, 7680),
+    'boss:mammoth': mkMockImg(1152, 768),
+    'boss:magma_behemoth': mkMockImg(1152, 768),
+    'boss:leviathan': mkMockImg(1152, 768),
+    'boss:thunder_roc': mkMockImg(1152, 768),
+    'bldg:town_center': mkMockImg(256, 240),
+    'bldg_mask:town_center': mkMockImg(256, 240),
+    'bldg:hut': mkMockImg(256, 240),
+    'bldg_mask:hut': mkMockImg(256, 240),
+    'collapse:stone': mkMockImg(1920, 160),
+    'prop:tree_oak': mkMockImg(128, 152),
+    'prop:tree_pine': mkMockImg(128, 152),
+    'prop:ore_stone': mkMockImg(128, 104),
+    'prop:ore_gold': mkMockImg(128, 104),
+    'prop:war_galley': mkMockImg(220, 160),
+    'prop:trebuchet': mkMockImg(220, 160),
+    'prop:battering_ram': mkMockImg(220, 160),
+    'biome:grassland': mkMockImg(256, 256),
+    'biome:forest': mkMockImg(256, 256),
+    'mountain:grassland': mkMockImg(280, 220),
+    'vfx:fire_burst': mkMockImg(512, 512),
+    'vfx:ring_shockwave': mkMockImg(512, 512),
+  };
+
+  ba.registerManifest(mockManifest, false, preloaded);
+  const blueAtlas = ba.getUnitAtlas('#2e6fd9');
+  const redAtlas = ba.getUnitAtlas('#c93b2b');
+  const tcSprite = ba.getBuildingSprite('town_center', 2, '#2e6fd9');
+  const houseAlias = ba.getBuildingSprite('house', 2, '#c93b2b');
+  const bossSheet = ba.getBossSheet('🦖 Elder Titan Mammoth');
+  const collapseStrip = ba.getCollapseStrip(true);
+  const vfxBook = ba.getVfxFlipbook('ring_shockwave');
+
+  assert(
+    blueAtlas && redAtlas && blueAtlas.canvas !== redAtlas.canvas && tcSprite && houseAlias && bossSheet && collapseStrip && vfxBook,
+    'BlenderAssetPack resolves tinted unit/building atlases, aliases, World Bosses, collapse strips & VFX flipbooks'
+  );
+
+  // Full render pass exercising all Blender hooks (units, boss, buildings, collapse, galley, siege, biomes, VFX)
+  game.parryRings.push({ x: game.cam.x, y: game.cam.y, radius: 14, maxRadius: 240, color: '#f43f5e', life: 0.5 });
+  game._worldOrder.collapsingStructures.push({ x: game.cam.x + 40, y: game.cam.y, radius: 32, type: 'tower', name: 'BlenderTower', maxHp: 500, life: 0.8, maxLife: 1.45 });
+  if (game.worldBosses[0]) {
+    game.worldBosses[0].hp = 1000;
+    game.worldBosses[0].x = game.cam.x - 40;
+    game.worldBosses[0].y = game.cam.y;
+  }
+  canvasNaNs = 0;
+  game.ctx._depth = 0;
+  game.render();
+  if (game.ctx._depth !== 0) canvasNaNs++;
+  ba.registerManifest(null);
+  ba.images.clear();
+  assert(canvasNaNs === 0, 'Full HD-2D Blender asset render pass completes with 0 Canvas NaNs and balanced ctx depth');
+}
+
 log(`\n=== SMOKE SUITE: ${passed} passed, ${failed} failed ===`);
 if (failed > 0) {
   if (isNode) process.exit(1);

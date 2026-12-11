@@ -1,4 +1,5 @@
 import { WORLD_W, RIVER_Y, hash2D, wrapX, wrapDX } from './constants.js';
+import { blenderAssets } from './blender_assets.js';
 
 const _orbGlowCache = new Map();
 function getCachedOrbGlow(key, c0, c1, c2) {
@@ -1850,7 +1851,26 @@ export class VillagerSpriteBank {
     ctx.ellipse(0, 2, auraR, auraR * 0.48, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    if (name.includes('Mammoth')) {
+    const bBoss = blenderAssets.getBossSheet(name);
+    if (bBoss) {
+      const bDir = VillagerSpriteBank.vectorToDirection(boss.vx, boss.vy, f > 0 ? 'SE' : 'SW');
+      const dIdx = Math.max(0, bBoss.directions.indexOf(bDir));
+      const bFrame = Math.floor(gameTime * bBoss.fps + (boss.id || 0)) % bBoss.frames;
+      ctx.save();
+      ctx.translate(swing * 0.45, bob * 0.85);
+      ctx.drawImage(
+        bBoss.image,
+        bFrame * bBoss.cellWidth,
+        dIdx * bBoss.cellHeight,
+        bBoss.cellWidth,
+        bBoss.cellHeight,
+        Math.round(-bBoss.drawWidth * 0.5),
+        Math.round(-bBoss.drawHeight + 16),
+        bBoss.drawWidth,
+        bBoss.drawHeight
+      );
+      ctx.restore();
+    } else if (name.includes('Mammoth')) {
       this.drawPrehistoricMount(ctx, { ...boss, mountType: 'mammoth', isT101s: true }, f > 0, 1.85, gameTime);
       ctx.strokeStyle = '#fde047';
       ctx.lineWidth = 3.5;
@@ -2061,8 +2081,15 @@ export class VillagerSpriteBank {
     const frameIndex = (animState === 'attack' || animState === 'dodge' || animState === 'earth_stomp')
       ? Math.min(cfg.frames - 1, rawFrame)
       : (rawFrame % cfg.frames);
-    const row = this.rowIndex.get(`${animState}:${dir}`) ?? 0;
-    const atlas = this.getAtlas(factionColor);
+
+    const bAtlas = blenderAssets.getUnitAtlas(factionColor);
+    const bRow = bAtlas ? bAtlas.rowIndex.get(`${animState}:${dir}`) : undefined;
+    const useBlenderUnit = Boolean(bAtlas && typeof bRow === 'number');
+    const row = useBlenderUnit ? bRow : (this.rowIndex.get(`${animState}:${dir}`) ?? 0);
+    const atlas = useBlenderUnit ? bAtlas.canvas : this.getAtlas(factionColor);
+    const srcCellW = useBlenderUnit ? bAtlas.cellWidth : this.cellWidth;
+    const srcCellH = useBlenderUnit ? bAtlas.cellHeight : this.cellHeight;
+    const footOffY = useBlenderUnit ? bAtlas.footOffsetY : 8;
 
     const physZ = Math.max(0, unit.z || 0);
     const hoverOffset =
@@ -2187,8 +2214,8 @@ export class VillagerSpriteBank {
       ctx.translate(0, saddleOffsetY);
     }
 
-    const dw = this.cellWidth * baseScale;
-    const dh = this.cellHeight * baseScale;
+    const dw = (useBlenderUnit ? bAtlas.drawWidth : this.cellWidth) * baseScale;
+    const dh = (useBlenderUnit ? bAtlas.drawHeight : this.cellHeight) * baseScale;
 
     if ((unit.dodgeAnim || 0) > 0.04) {
       const f = facingRight ? 1 : -1;
@@ -2197,12 +2224,12 @@ export class VillagerSpriteBank {
         ctx.globalAlpha = 0.22 * (3 - g);
         ctx.drawImage(
           atlas,
-          frameIndex * this.cellWidth,
-          row * this.cellHeight,
-          this.cellWidth,
-          this.cellHeight,
+          frameIndex * srcCellW,
+          row * srcCellH,
+          srcCellW,
+          srcCellH,
           Math.round(-dw * 0.5 - f * g * 11 * baseScale),
-          Math.round(-dh + 8 * baseScale),
+          Math.round(-dh + footOffY * baseScale),
           dw,
           dh
         );
@@ -2258,12 +2285,12 @@ export class VillagerSpriteBank {
       ctx.rotate(bodyAngle);
       ctx.drawImage(
         atlas,
-        frameIndex * this.cellWidth,
-        row * this.cellHeight,
-        this.cellWidth,
-        this.cellHeight,
+        frameIndex * srcCellW,
+        row * srcCellH,
+        srcCellW,
+        srcCellH,
         Math.round(-dw * 0.5),
-        Math.round(-dh * 0.55 + 8 * baseScale),
+        Math.round(-dh * 0.55 + footOffY * baseScale),
         dw,
         dh
       );
@@ -2271,12 +2298,12 @@ export class VillagerSpriteBank {
     } else {
       ctx.drawImage(
         atlas,
-        frameIndex * this.cellWidth,
-        row * this.cellHeight,
-        this.cellWidth,
-        this.cellHeight,
+        frameIndex * srcCellW,
+        row * srcCellH,
+        srcCellW,
+        srcCellH,
         Math.round(-dw * 0.5),
-        Math.round(-dh + 8 * baseScale),
+        Math.round(-dh + footOffY * baseScale),
         dw,
         dh
       );
