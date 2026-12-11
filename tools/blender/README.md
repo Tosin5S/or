@@ -8,21 +8,21 @@ The game runtime ([src/blender_assets.js](../../src/blender_assets.js)) automati
 
 ## Quick Start
 
-1. **Install Blender 3.6 LTS or 4.x** (zero extra Python packages needed — uses Blender's built-in `bpy` + `numpy`):
+1. **Install Blender 3.6 LTS or 4.x** (zero extra Python packages needed — uses Python's stdlib `array('f')` + Blender's Cycles CPU renderer):
    ```bash
    sudo apt update && sudo apt install -y blender
    ```
-   *(Or download from [blender.org](https://www.blender.org/download/).)*
+   *(Optional: install `python3-numpy` only if you want `--export-glb`, since Blender's built-in glTF exporter imports `numpy`.)*
 
-2. **Bake a fast EEVEE preview pack:**
+2. **Bake a fast Cycles preview pack (~1.2 minutes for all packs):**
    ```bash
    chmod +x tools/blender/bake_all.sh
    ./tools/blender/bake_all.sh --fast
    ```
 
-3. **Bake production raytraced Cycles HD-2D assets (and optional `.glb` 3D exports):**
+3. **Bake production raytraced Cycles HD-2D assets (28 samples + optional `.glb` 3D exports):**
    ```bash
-   ./tools/blender/bake_all.sh --hq --export-glb
+   ./tools/blender/bake_all.sh --hq
    ```
 
 4. **Bake a single category while iterating on combat or architecture:**

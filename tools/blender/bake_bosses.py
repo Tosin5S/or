@@ -20,21 +20,19 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy
-import numpy as np
 from mathutils import Euler, Vector
 
 from studio_common import (
     DIR_YAW_DEG,
     DIRECTIONS,
-    blit_cell,
+    SpriteSheetBuffer,
     configure_render,
     make_pbr_mat,
     merge_manifest_section,
     parse_cli_args,
-    render_frame_pixels,
+    render_frame_buffer,
     reset_scene,
     save_reusable_3d_assets,
-    save_rgba_sheet,
     setup_hades_lighting,
     setup_iso_camera,
 )
@@ -103,8 +101,8 @@ def build_boss(boss_key):
         parts = {"body": body, "head": head, "trunk": trunk, "legs": legs}
 
     elif boss_key == "magma_behemoth":
-        basalt = make_pbr_mat("ObsidianBasalt", (0.12, 0.10, 0.10), metallic=0.25, roughness=0.48)
-        lava = make_pbr_mat("MoltenCore", (1.0, 0.36, 0.04), roughness=0.25, emission=(1.0, 0.42, 0.05), emission_strength=4.5)
+        basalt = make_pbr_mat("ObsidianBasalt", (0.10, 0.08, 0.09), metallic=0.22, roughness=0.56, bump_strength=0.28, bump_scale=10.0)
+        lava = make_pbr_mat("MoltenCore", (0.95, 0.22, 0.02), roughness=0.30, emission=(1.0, 0.26, 0.02), emission_strength=2.6, bump_strength=0.18)
         add_mesh("Core", "ico", (0, 0, 1.65), (1.35, 1.15, 1.45), mat=lava, parent=body)
         add_mesh("ChestArmor", "ico", (0, 0.12, 1.78), (1.65, 1.25, 1.35), mat=basalt, parent=body)
         add_mesh("Head", "ico", (0, 0.20, 2.68), (0.78, 0.74, 0.72), mat=basalt, parent=body)
@@ -138,18 +136,19 @@ def build_boss(boss_key):
         parts = {"body": body, "segs": segs}
 
     else:  # thunder_roc
-        gold_feather = make_pbr_mat("SunFeather", (0.86, 0.56, 0.10), metallic=0.35, roughness=0.36)
-        bolt_mat = make_pbr_mat("LightningCrest", (0.35, 0.85, 1.0), emission=(0.35, 0.88, 1.0), emission_strength=4.2)
-        beak_mat = make_pbr_mat("GoldenBeak", (1.0, 0.86, 0.30), metallic=0.65, roughness=0.25)
-        add_mesh("RocBody", "sphere", (0, 0, 1.95), (1.05, 1.55, 1.05), mat=gold_feather, parent=body)
-        add_mesh("RocHead", "sphere", (0, 0.88, 2.38), (0.64, 0.68, 0.62), mat=gold_feather, parent=body)
-        add_mesh("RocBeak", "cone", (0, 1.36, 2.32), (0.30, 0.32, 0.58), (math.radians(-100), 0, 0), mat=beak_mat, parent=body)
+        gold_feather = make_pbr_mat("SunFeather", (0.82, 0.48, 0.08), metallic=0.30, roughness=0.40, bump_strength=0.18)
+        bolt_mat = make_pbr_mat("LightningCrest", (0.12, 0.72, 1.0), emission=(0.18, 0.80, 1.0), emission_strength=2.8, bump_strength=0.05)
+        beak_mat = make_pbr_mat("GoldenBeak", (0.96, 0.78, 0.22), metallic=0.65, roughness=0.25)
+        add_mesh("RocBody", "sphere", (0, 0, 1.95), (1.05, 1.65, 1.02), mat=gold_feather, parent=body)
+        add_mesh("RocTail", "cone", (0, -1.15, 1.85), (1.05, 0.24, 1.15), (math.radians(82), 0, 0), mat=gold_feather, parent=body)
+        add_mesh("RocHead", "sphere", (0, 0.92, 2.38), (0.64, 0.68, 0.62), mat=gold_feather, parent=body)
+        add_mesh("RocBeak", "cone", (0, 1.40, 2.32), (0.30, 0.32, 0.58), (math.radians(-100), 0, 0), mat=beak_mat, parent=body)
         add_mesh("RocCrest", "cone", (0, 0.72, 2.86), (0.22, 0.68, 0.55), (math.radians(-22), 0, 0), mat=bolt_mat, parent=body)
         wing_r = make_empty("WingR", (0.48, 0.05, 2.12), body)
         wing_l = make_empty("WingL", (-0.48, 0.05, 2.12), body)
         for side, wing in [(1, wing_r), (-1, wing_l)]:
-            add_mesh(f"WingMain_{side}", "cube", (side * 1.15, -0.08, 0.0), (2.2, 0.95, 0.14), (0, 0, side * math.radians(-12)), mat=gold_feather, parent=wing)
-            add_mesh(f"WingTip_{side}", "cube", (side * 2.15, -0.25, 0.06), (0.85, 0.62, 0.10), (0, 0, side * math.radians(-24)), mat=bolt_mat, parent=wing)
+            add_mesh(f"WingInner_{side}", "cube", (side * 0.88, 0.04, 0.0), (1.55, 0.92, 0.14), (0, 0, side * math.radians(-10)), mat=gold_feather, parent=wing)
+            add_mesh(f"WingOuter_{side}", "cone", (side * 2.05, -0.18, 0.02), (0.76, 0.14, 1.35), (0, side * math.radians(90), side * math.radians(-16)), mat=bolt_mat, parent=wing)
         parts = {"body": body, "wing_r": wing_r, "wing_l": wing_l}
 
     return turntable, parts
@@ -194,7 +193,7 @@ def main():
 
     for boss_key in ("mammoth", "magma_behemoth", "leviathan", "thunder_roc"):
         scene = reset_scene()
-        configure_render(scene, cell_w, cell_h, quality=opts["quality"], samples=opts["samples"])
+        configure_render(scene, cell_w, cell_h, quality=opts["quality"], samples=opts["samples"], engine=opts["engine"])
         setup_hades_lighting(scene)
         setup_iso_camera(scene, ortho_scale=6.4, target_z=1.55, distance=18.0, pitch_deg=58.0)
 
@@ -202,18 +201,18 @@ def main():
         animate_boss(boss_key, parts, 0, frames)
         save_reusable_3d_assets(opts["out_dir"], f"boss_{boss_key}", opts["save_blend"], opts["export_glb"])
 
-        sheet = np.zeros((len(DIRECTIONS) * cell_h, frames * cell_w, 4), dtype=np.float32)
+        sheet = SpriteSheetBuffer(frames * cell_w, len(DIRECTIONS) * cell_h)
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_png = os.path.join(tmp_dir, "frame.png")
             for d_idx, d_name in enumerate(DIRECTIONS):
                 turntable.rotation_euler.z = math.radians(DIR_YAW_DEG[d_name])
                 for f_idx in range(frames):
                     animate_boss(boss_key, parts, f_idx, frames)
-                    px = render_frame_pixels(scene, tmp_png)
-                    blit_cell(sheet, px, d_idx, f_idx, cell_w, cell_h)
+                    buf, fw, fh = render_frame_buffer(scene, tmp_png)
+                    sheet.blit_cell(buf, fw, fh, d_idx, f_idx, cell_w, cell_h)
 
         rel_file = f"bosses/{boss_key}.png"
-        save_rgba_sheet(sheet, os.path.join(opts["out_dir"], rel_file))
+        sheet.save_png(os.path.join(opts["out_dir"], rel_file))
         boss_manifest[boss_key] = {
             "file": rel_file,
             "cellWidth": cell_w,

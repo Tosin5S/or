@@ -23,20 +23,19 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy
-import numpy as np
 from mathutils import Vector
 
 from studio_common import (
-    blit_cell,
+    SpriteSheetBuffer,
     configure_render,
     make_pbr_mat,
     merge_manifest_section,
     parse_cli_args,
-    render_frame_pixels,
+    render_frame_buffer,
+    render_still_png,
     reset_scene,
     restore_materials,
     save_reusable_3d_assets,
-    save_rgba_sheet,
     setup_hades_lighting,
     setup_iso_camera,
     swap_to_faction_mask_pass,
@@ -82,13 +81,18 @@ def cone(name, loc, scale, rot=(0, 0, 0), mat=None, verts=4):
 
 
 def build_structure_scene(b_type):
-    stone = make_pbr_mat("MasonryStone", (0.52, 0.50, 0.47), roughness=0.76)
-    dark_stone = make_pbr_mat("FoundationStone", (0.30, 0.29, 0.28), roughness=0.82)
-    timber = make_pbr_mat("AgedTimber", (0.36, 0.21, 0.11), roughness=0.72)
-    plaster = make_pbr_mat("WarmPlaster", (0.80, 0.74, 0.62), roughness=0.80)
-    roof_mask = make_pbr_mat("FactionRoof", (0.76, 0.76, 0.78), roughness=0.58)
-    gold = make_pbr_mat("GildedTrim", (0.94, 0.74, 0.22), metallic=0.88, roughness=0.24)
-    hearth = make_pbr_mat("HearthGlow", (1.0, 0.52, 0.12), emission=(1.0, 0.55, 0.14), emission_strength=3.6)
+    stone = make_pbr_mat("MasonryStone", (0.46, 0.44, 0.41), roughness=0.80, bump_strength=0.22, bump_scale=12.0)
+    dark_stone = make_pbr_mat("FoundationStone", (0.24, 0.23, 0.22), roughness=0.84, bump_strength=0.24, bump_scale=10.0)
+    timber = make_pbr_mat("AgedTimber", (0.30, 0.17, 0.08), roughness=0.76, bump_strength=0.20, bump_scale=18.0)
+    plaster = make_pbr_mat("WarmPlaster", (0.70, 0.63, 0.51), roughness=0.82, bump_strength=0.14, bump_scale=14.0)
+    roof_mask = make_pbr_mat("FactionRoof", (0.60, 0.60, 0.64), roughness=0.64, bump_strength=0.18, bump_scale=16.0)
+    gold = make_pbr_mat("GildedTrim", (0.90, 0.66, 0.16), metallic=0.88, roughness=0.24, bump_strength=0.06)
+    hearth = make_pbr_mat("HearthGlow", (1.0, 0.42, 0.08), emission=(1.0, 0.45, 0.08), emission_strength=2.2, bump_strength=0.04)
+
+    root = bpy.data.objects.new("IsoBuildingRoot", None)
+    bpy.context.scene.collection.objects.link(root)
+    # Classic 45° isometric diamond orientation so both sunlit & shadowed walls read cleanly
+    root.rotation_euler = (0.0, 0.0, math.radians(-35.0))
 
     objs = []
     # Stone plinth foundation
@@ -139,6 +143,8 @@ def build_structure_scene(b_type):
         objs.append(cone("HallRoof", (0, 0, 1.92), (2.3, 2.1, 1.12), (0, 0, math.radians(45)), mat=roof_mask))
         objs.append(box("WindowGlow", (0, -0.89, 0.72), (0.48, 0.12, 0.52), mat=hearth, bevel=0.01))
 
+    for obj in objs:
+        obj.parent = root
     return objs, {"FactionRoof"}
 
 
@@ -149,11 +155,18 @@ def build_war_prop(prop_key):
     gold = make_pbr_mat("TrimGold", (0.96, 0.76, 0.20), metallic=0.88, roughness=0.22)
 
     if prop_key == "war_galley":
-        box("Hull", (0, 0, 0.38), (3.1, 1.05, 0.62), mat=timber, bevel=0.14)
-        cone("Prow", (1.85, 0, 0.52), (0.75, 0.75, 0.95), (0, math.radians(82), 0), mat=gold, verts=8)
-        cyl("Mast", (0, 0, 1.55), (0.14, 0.14, 2.35), mat=timber)
-        box("Sail", (0.14, 0, 1.62), (0.14, 1.68, 1.38), (0, math.radians(10), 0), mat=sail, bevel=0.04)
-        box("Pennant", (0.35, 0, 2.65), (0.75, 0.08, 0.24), mat=gold, bevel=0.01)
+        box("Hull", (0, 0, 0.42), (3.1, 1.05, 0.66), mat=timber, bevel=0.14)
+        box("DeckTrim", (0, 0, 0.78), (2.85, 0.92, 0.10), mat=gold, bevel=0.02)
+        cone("Prow", (1.88, 0, 0.56), (0.76, 0.76, 1.02), (0, math.radians(82), 0), mat=gold, verts=8)
+        cyl("Mast", (0, 0, 1.62), (0.14, 0.14, 2.45), mat=timber)
+        # Broad billowing crimson dragon sail angled nicely toward camera
+        box("SailMain", (0.18, 0.0, 1.68), (1.35, 0.14, 1.38), (math.radians(-12), 0, math.radians(18)), mat=sail, bevel=0.05)
+        box("SailEmblem", (0.20, -0.09, 1.68), (0.46, 0.04, 0.46), (math.radians(-12), 0, math.radians(18)), mat=gold, bevel=0.02)
+        box("Yardarm", (0.05, 0, 2.38), (1.55, 0.10, 0.10), (0, 0, math.radians(18)), mat=timber, bevel=0.01)
+        box("Pennant", (0.42, 0, 2.74), (0.78, 0.08, 0.24), mat=gold, bevel=0.01)
+        for sx in (-0.95, -0.48, 0.0, 0.48, 0.95):
+            cyl(f"Shield_{sx}", (sx, -0.55, 0.56), (0.36, 0.36, 0.07), (math.radians(90), 0, 0), mat=sail if int(sx * 10) % 2 == 0 else gold)
+            cyl(f"Oar_{sx}", (sx, -0.82, 0.22), (0.07, 0.07, 1.05), (math.radians(52), 0, 0), mat=timber)
     elif prop_key == "trebuchet":
         box("BaseFrame", (0, 0, 0.28), (2.4, 1.3, 0.32), mat=timber)
         box("ArmPillarL", (0, -0.52, 1.15), (0.22, 0.20, 1.65), (math.radians(18), 0, 0), mat=timber)
@@ -181,14 +194,17 @@ def bake_rigid_body_collapse(opts, kind="stone"):
     cell_w, cell_h = 160, 160
     num_frames = 12
     scene = reset_scene()
-    configure_render(scene, cell_w, cell_h, quality=opts["quality"], samples=opts["samples"])
+    configure_render(scene, cell_w, cell_h, quality=opts["quality"], samples=opts["samples"], engine=opts["engine"])
     setup_hades_lighting(scene)
     setup_iso_camera(scene, ortho_scale=6.2, target_z=1.15, distance=15.0, pitch_deg=58.0)
 
     scene.frame_start = 1
     scene.frame_end = 40
     bpy.ops.rigidbody.world_add()
-    scene.rigidbody_world.steps_per_second = 60
+    if hasattr(scene.rigidbody_world, "substeps_per_frame"):
+        scene.rigidbody_world.substeps_per_frame = 6
+    elif hasattr(scene.rigidbody_world, "steps_per_second"):
+        scene.rigidbody_world.steps_per_second = 60
     scene.rigidbody_world.solver_iterations = 10
 
     # Invisible collision floor
@@ -202,53 +218,64 @@ def bake_rigid_body_collapse(opts, kind="stone"):
 
     primary_mat = make_pbr_mat(
         "CollapseStone" if kind == "stone" else "CollapseTimber",
-        (0.50, 0.48, 0.45) if kind == "stone" else (0.42, 0.24, 0.12),
-        roughness=0.78,
+        (0.46, 0.44, 0.41) if kind == "stone" else (0.36, 0.20, 0.09),
+        roughness=0.80,
+        bump_strength=0.22,
     )
-    ember_mat = make_pbr_mat("CollapseEmber", (1.0, 0.38, 0.06), emission=(1.0, 0.45, 0.08), emission_strength=3.8)
+    ember_mat = make_pbr_mat("CollapseEmber", (0.95, 0.26, 0.03), emission=(1.0, 0.32, 0.04), emission_strength=2.8)
 
     rng = random.Random(42 if kind == "stone" else 99)
-    # Build fractured masonry/timber blocks in a 3x3x3 structure with radial blast core
+    # Build fractured masonry/timber blocks in a 3x3x3 structure with outward kinematic blast core
     for gx in (-0.65, 0.0, 0.65):
         for gy in (-0.65, 0.0, 0.65):
             for gz in (0.32, 0.96, 1.60):
                 if gx == 0 and gy == 0 and gz < 1.5:
                     continue
-                sx = rng.uniform(0.46, 0.62)
-                sy = rng.uniform(0.46, 0.62)
-                sz = rng.uniform(0.42, 0.58)
-                mat = ember_mat if (gz < 0.5 and rng.random() < 0.22) else primary_mat
+                sx = rng.uniform(0.46, 0.60)
+                sy = rng.uniform(0.46, 0.60)
+                sz = rng.uniform(0.44, 0.56)
+                mat = ember_mat if (gz < 0.6 and rng.random() < 0.28) else primary_mat
                 blk = box(f"Chunk_{gx}_{gy}_{gz}", (gx, gy, gz), (sx, sy, sz), mat=mat, bevel=0.02)
                 bpy.ops.rigidbody.object_add(type="ACTIVE")
-                blk.rigid_body.mass = 2.0
-                blk.rigid_body.friction = 0.65
-                blk.rigid_body.restitution = 0.32
+                blk.rigid_body.mass = 1.6
+                blk.rigid_body.friction = 0.60
+                blk.rigid_body.restitution = 0.36
+                blk.rigid_body.linear_damping = 0.04
 
-    # Central animated kinetic blast sphere that bursts the walls outward on frames 1-4
-    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.32, location=(0, 0, 0.75))
-    blaster = bpy.context.active_object
-    blaster.name = "BlastCore"
-    blaster.hide_render = True
-    bpy.ops.rigidbody.object_add(type="PASSIVE")
-    blaster.rigid_body.kinematic = True
-    blaster.scale = (0.2, 0.2, 0.2)
-    blaster.keyframe_insert(data_path="scale", frame=1)
-    blaster.scale = (3.4, 3.4, 2.8)
-    blaster.keyframe_insert(data_path="scale", frame=5)
-    blaster.location = (0, 0, -8.0)
-    blaster.keyframe_insert(data_path="location", frame=7)
+    # Radial Bullet Force Field explosion impulse inside the structure (frames 1-6)
+    bpy.ops.object.effector_add(type="FORCE", location=(0, 0, 0.55))
+    blast = bpy.context.active_object
+    blast.name = "BlastForce"
+    blast.field.strength = 680.0
+    blast.field.falloff_power = 0.5
+    blast.field.keyframe_insert(data_path="strength", frame=1)
+    blast.field.strength = 680.0
+    blast.field.keyframe_insert(data_path="strength", frame=4)
+    blast.field.strength = 0.0
+    blast.field.keyframe_insert(data_path="strength", frame=6)
 
-    sheet = np.zeros((cell_h, num_frames * cell_w, 4), dtype=np.float32)
-    sample_frames = [1, 3, 5, 7, 10, 13, 16, 19, 23, 27, 31, 36]
+    # Also add gentle turbulence for realistic spinning masonry & timbers
+    bpy.ops.object.effector_add(type="TURBULENCE", location=(0, 0, 0.9))
+    turb = bpy.context.active_object
+    turb.field.strength = 95.0
+    turb.field.size = 1.2
+    turb.field.keyframe_insert(data_path="strength", frame=1)
+    turb.field.strength = 0.0
+    turb.field.keyframe_insert(data_path="strength", frame=10)
+
+    # Step Bullet physics sequentially through every frame so the rigid-body world genuinely simulates!
+    sheet = SpriteSheetBuffer(num_frames * cell_w, cell_h)
+    sample_set = {1: 0, 3: 1, 5: 2, 7: 3, 10: 4, 13: 5, 16: 6, 19: 7, 23: 8, 27: 9, 31: 10, 36: 11}
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_png = os.path.join(tmp_dir, "frame.png")
-        for f_slot, sim_frame in enumerate(sample_frames):
+        for sim_frame in range(1, 37):
             scene.frame_set(sim_frame)
-            px = render_frame_pixels(scene, tmp_png)
-            blit_cell(sheet, px, 0, f_slot, cell_w, cell_h)
+            if sim_frame in sample_set:
+                buf, fw, fh = render_frame_buffer(scene, tmp_png)
+                sheet.blit_cell(buf, fw, fh, 0, sample_set[sim_frame], cell_w, cell_h)
 
     rel_file = f"collapses/collapse_{kind}.png"
-    save_rgba_sheet(sheet, os.path.join(opts["out_dir"], rel_file))
+    sheet.save_png(os.path.join(opts["out_dir"], rel_file))
     print(f"[OneRing Blender] Baked Bullet Rigid-Body collapse '{kind}' -> {rel_file}")
     return {
         "file": rel_file,
@@ -280,61 +307,58 @@ def main():
     ]
     bldg_manifest = {}
 
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_png = os.path.join(tmp_dir, "frame.png")
-        for b_type in bldg_types:
-            scene = reset_scene()
-            configure_render(scene, 256, 240, quality=opts["quality"], samples=opts["samples"])
-            setup_hades_lighting(scene)
-            setup_iso_camera(scene, ortho_scale=5.2, target_z=1.35, distance=16.0, pitch_deg=58.0)
+    for b_type in bldg_types:
+        scene = reset_scene()
+        configure_render(scene, 256, 240, quality=opts["quality"], samples=opts["samples"], engine=opts["engine"])
+        setup_hades_lighting(scene)
+        setup_iso_camera(scene, ortho_scale=5.2, target_z=1.35, distance=16.0, pitch_deg=58.0)
 
-            objs, mask_mats = build_structure_scene(b_type)
-            if b_type in ("town_center", "tower", "forge"):
-                save_reusable_3d_assets(opts["out_dir"], f"bldg_{b_type}", opts["save_blend"], opts["export_glb"])
+        objs, mask_mats = build_structure_scene(b_type)
+        if b_type in ("town_center", "tower", "forge"):
+            save_reusable_3d_assets(opts["out_dir"], f"bldg_{b_type}", opts["save_blend"], opts["export_glb"])
 
-            px_base = render_frame_pixels(scene, tmp_png)
-            rel_base = f"buildings/{b_type}.png"
-            save_rgba_sheet(np.flipud(px_base), os.path.join(opts["out_dir"], rel_base))
+        rel_base = f"buildings/{b_type}.png"
+        render_still_png(scene, os.path.join(opts["out_dir"], rel_base))
 
-            backup = swap_to_faction_mask_pass(objs, mask_mats)
-            px_mask = render_frame_pixels(scene, tmp_png)
-            restore_materials(backup)
-            rel_mask = f"buildings/{b_type}_mask.png"
-            save_rgba_sheet(np.flipud(px_mask), os.path.join(opts["out_dir"], rel_mask))
+        backup = swap_to_faction_mask_pass(objs, mask_mats)
+        if scene.render.engine == "CYCLES":
+            scene.cycles.samples = 2
+        rel_mask = f"buildings/{b_type}_mask.png"
+        render_still_png(scene, os.path.join(opts["out_dir"], rel_mask))
+        restore_materials(backup)
 
-            bldg_manifest[b_type] = {
-                "file": rel_base,
-                "mask": rel_mask,
-                "drawX": -64,
-                "drawY": -102,
-                "drawWidth": 128,
-                "drawHeight": 120,
-            }
-            print(f"[OneRing Blender] Baked building '{b_type}' -> {rel_base}")
+        bldg_manifest[b_type] = {
+            "file": rel_base,
+            "mask": rel_mask,
+            "drawX": -64,
+            "drawY": -102,
+            "drawWidth": 128,
+            "drawHeight": 120,
+        }
+        print(f"[OneRing Blender] Baked building '{b_type}' -> {rel_base}")
 
-        props_manifest = {}
-        for p_key, draw_spec in [
-            ("war_galley", (-54, -56, 108, 72)),
-            ("trebuchet", (-40, -56, 80, 64)),
-            ("battering_ram", (-40, -54, 80, 62)),
-        ]:
-            scene = reset_scene()
-            configure_render(scene, 220, 160, quality=opts["quality"], samples=opts["samples"])
-            setup_hades_lighting(scene)
-            setup_iso_camera(scene, ortho_scale=4.8, target_z=1.0, distance=15.0, pitch_deg=58.0)
-            build_war_prop(p_key)
-            save_reusable_3d_assets(opts["out_dir"], f"prop_{p_key}", opts["save_blend"], opts["export_glb"])
-            px = render_frame_pixels(scene, tmp_png)
-            rel_p = f"props/{p_key}.png"
-            save_rgba_sheet(np.flipud(px), os.path.join(opts["out_dir"], rel_p))
-            props_manifest[p_key] = {
-                "file": rel_p,
-                "drawX": draw_spec[0],
-                "drawY": draw_spec[1],
-                "drawWidth": draw_spec[2],
-                "drawHeight": draw_spec[3],
-            }
-            print(f"[OneRing Blender] Baked prop '{p_key}' -> {rel_p}")
+    props_manifest = {}
+    for p_key, draw_spec in [
+        ("war_galley", (-54, -56, 108, 72)),
+        ("trebuchet", (-40, -56, 80, 64)),
+        ("battering_ram", (-40, -54, 80, 62)),
+    ]:
+        scene = reset_scene()
+        configure_render(scene, 220, 160, quality=opts["quality"], samples=opts["samples"], engine=opts["engine"])
+        setup_hades_lighting(scene)
+        setup_iso_camera(scene, ortho_scale=4.8, target_z=1.0, distance=15.0, pitch_deg=58.0)
+        build_war_prop(p_key)
+        save_reusable_3d_assets(opts["out_dir"], f"prop_{p_key}", opts["save_blend"], opts["export_glb"])
+        rel_p = f"props/{p_key}.png"
+        render_still_png(scene, os.path.join(opts["out_dir"], rel_p))
+        props_manifest[p_key] = {
+            "file": rel_p,
+            "drawX": draw_spec[0],
+            "drawY": draw_spec[1],
+            "drawWidth": draw_spec[2],
+            "drawHeight": draw_spec[3],
+        }
+        print(f"[OneRing Blender] Baked prop '{p_key}' -> {rel_p}")
 
     collapses_manifest = {
         "stone": bake_rigid_body_collapse(opts, "stone"),

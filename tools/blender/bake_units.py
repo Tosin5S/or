@@ -20,23 +20,21 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy
-import numpy as np
 from mathutils import Euler, Vector
 
 from studio_common import (
     DIR_YAW_DEG,
     DIRECTIONS,
     UNIT_STATES,
-    blit_cell,
+    SpriteSheetBuffer,
     configure_render,
     make_pbr_mat,
     merge_manifest_section,
     parse_cli_args,
-    render_frame_pixels,
+    render_frame_buffer,
     reset_scene,
     restore_materials,
     save_reusable_3d_assets,
-    save_rgba_sheet,
     setup_hades_lighting,
     setup_iso_camera,
     swap_to_faction_mask_pass,
@@ -83,14 +81,14 @@ def build_heroic_fighter_rig(scene):
     (broad shoulders, crisp armor plates, faction-masked tunic/cloak/crest,
     forged steel blade, and iron-rimmed round buckler).
     """
-    mat_skin = make_pbr_mat("Skin", (0.78, 0.56, 0.42), metallic=0.0, roughness=0.55)
-    mat_tunic = make_pbr_mat("FactionTunic", (0.78, 0.78, 0.80), metallic=0.05, roughness=0.62)
-    mat_cloak = make_pbr_mat("FactionCloak", (0.72, 0.72, 0.76), metallic=0.05, roughness=0.68)
-    mat_steel = make_pbr_mat("ForgedSteel", (0.76, 0.80, 0.86), metallic=0.88, roughness=0.22)
-    mat_bronze = make_pbr_mat("BronzeTrim", (0.82, 0.62, 0.24), metallic=0.82, roughness=0.28)
-    mat_leather = make_pbr_mat("DarkLeather", (0.16, 0.12, 0.09), metallic=0.05, roughness=0.65)
+    mat_skin = make_pbr_mat("Skin", (0.72, 0.49, 0.35), metallic=0.0, roughness=0.56, bump_strength=0.05)
+    mat_tunic = make_pbr_mat("FactionTunic", (0.62, 0.62, 0.66), metallic=0.05, roughness=0.68, bump_strength=0.14)
+    mat_cloak = make_pbr_mat("FactionCloak", (0.56, 0.56, 0.62), metallic=0.05, roughness=0.72, bump_strength=0.18)
+    mat_steel = make_pbr_mat("ForgedSteel", (0.68, 0.72, 0.78), metallic=0.88, roughness=0.26, bump_strength=0.08)
+    mat_bronze = make_pbr_mat("BronzeTrim", (0.80, 0.56, 0.18), metallic=0.84, roughness=0.28, bump_strength=0.08)
+    mat_leather = make_pbr_mat("DarkLeather", (0.14, 0.10, 0.07), metallic=0.05, roughness=0.68, bump_strength=0.16)
     mat_blade_glow = make_pbr_mat(
-        "BladeEdge", (0.95, 0.98, 1.0), metallic=0.95, roughness=0.14, emission=(0.75, 0.88, 1.0), emission_strength=0.45
+        "BladeEdge", (0.90, 0.96, 1.0), metallic=0.95, roughness=0.15, emission=(0.45, 0.72, 1.0), emission_strength=0.65, bump_strength=0.02
     )
 
     turntable = make_joint("Turntable", (0.0, 0.0, 0.0))
@@ -122,9 +120,9 @@ def build_heroic_fighter_rig(scene):
     meshes.append(create_part("HelmRim", "cylinder", (0, 0.0, 0.16), (0.33, 0.33, 0.05), mat=mat_bronze, parent=head_j))
     meshes.append(create_part("HelmCrest", "cube", (0, -0.04, 0.36), (0.07, 0.34, 0.18), mat=mat_cloak, parent=head_j))
 
-    # Flowing faction cape
-    meshes.append(create_part("CapeUpper", "cube", (0, -0.06, -0.24), (0.42, 0.06, 0.56), (math.radians(14), 0, 0), mat=mat_cloak, parent=cape_j))
-    meshes.append(create_part("CapeLower", "cube", (0, -0.15, -0.62), (0.50, 0.05, 0.38), (math.radians(22), 0, 0), mat=mat_cloak, parent=cape_j))
+    # Seamless flowing faction cape
+    meshes.append(create_part("CapeUpper", "cube", (0, -0.05, -0.24), (0.44, 0.07, 0.56), (math.radians(14), 0, 0), mat=mat_cloak, parent=cape_j))
+    meshes.append(create_part("CapeLower", "cube", (0, -0.14, -0.56), (0.54, 0.06, 0.48), (math.radians(20), 0, 0), mat=mat_cloak, parent=cape_j))
 
     # Right weapon arm + Forged Broadsword
     meshes.append(create_part("ArmR", "cylinder", (0, 0, -0.18), (0.14, 0.14, 0.38), mat=mat_skin, parent=sh_r))
@@ -319,13 +317,13 @@ def main():
             rows_meta.append({"state": st_name, "dir": d, "frames": f_count, "fps": fps})
 
     num_rows = len(rows_meta)
-    sheet_base = np.zeros((num_rows * cell_h, max_frames * cell_w, 4), dtype=np.float32)
-    sheet_mask = np.zeros((num_rows * cell_h, max_frames * cell_w, 4), dtype=np.float32)
+    sheet_base = SpriteSheetBuffer(max_frames * cell_w, num_rows * cell_h)
+    sheet_mask = SpriteSheetBuffer(max_frames * cell_w, num_rows * cell_h)
 
     scene = reset_scene()
-    configure_render(scene, cell_w, cell_h, quality=opts["quality"], samples=opts["samples"])
+    configure_render(scene, cell_w, cell_h, quality=opts["quality"], samples=opts["samples"], engine=opts["engine"])
     setup_hades_lighting(scene)
-    setup_iso_camera(scene, ortho_scale=3.35, target_z=0.95, distance=12.0, pitch_deg=58.0)
+    setup_iso_camera(scene, ortho_scale=2.90, target_z=0.92, distance=12.0, pitch_deg=58.0)
 
     joints, meshes, mask_mats = build_heroic_fighter_rig(scene)
 
@@ -341,28 +339,28 @@ def main():
             joints["turntable"].rotation_euler.z = math.radians(DIR_YAW_DEG[row["dir"]])
             for f_idx in range(row["frames"]):
                 apply_combat_pose(joints, row["state"], f_idx, row["frames"])
-                px = render_frame_pixels(scene, tmp_png)
-                blit_cell(sheet_base, px, r_idx, f_idx, cell_w, cell_h)
+                buf, fw, fh = render_frame_buffer(scene, tmp_png)
+                sheet_base.blit_cell(buf, fw, fh, r_idx, f_idx, cell_w, cell_h)
 
         # Pass 2: Faction-Tint Alpha Mask Pass (fast Holdout + White Emission)
         backup = swap_to_faction_mask_pass(meshes, mask_mats)
         orig_samples = scene.cycles.samples if scene.render.engine == "CYCLES" else None
         if scene.render.engine == "CYCLES":
-            scene.cycles.samples = 4
+            scene.cycles.samples = 2
         for r_idx, row in enumerate(rows_meta):
             joints["turntable"].rotation_euler.z = math.radians(DIR_YAW_DEG[row["dir"]])
             for f_idx in range(row["frames"]):
                 apply_combat_pose(joints, row["state"], f_idx, row["frames"])
-                px = render_frame_pixels(scene, tmp_png)
-                blit_cell(sheet_mask, px, r_idx, f_idx, cell_w, cell_h)
+                buf, fw, fh = render_frame_buffer(scene, tmp_png)
+                sheet_mask.blit_cell(buf, fw, fh, r_idx, f_idx, cell_w, cell_h)
         if orig_samples is not None:
             scene.cycles.samples = orig_samples
         restore_materials(backup)
 
     base_rel = "units/unit_atlas_base.png"
     mask_rel = "units/unit_atlas_mask.png"
-    save_rgba_sheet(sheet_base, os.path.join(opts["out_dir"], base_rel))
-    save_rgba_sheet(sheet_mask, os.path.join(opts["out_dir"], mask_rel))
+    sheet_base.save_png(os.path.join(opts["out_dir"], base_rel))
+    sheet_mask.save_png(os.path.join(opts["out_dir"], mask_rel))
 
     merge_manifest_section(
         opts["out_dir"],

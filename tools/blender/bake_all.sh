@@ -47,7 +47,7 @@ run_pack() {
   local script="$1"
   echo ""
   echo "=== [One Ring Blender Studio] Running ${script} ==="
-  blender --background --factory-startup --python "${SCRIPT_DIR}/${script}" -- --out "${OUT_DIR}" "${PASSTHROUGH[@]}"
+  blender --background --factory-startup --python-exit-code 1 --python "${SCRIPT_DIR}/${script}" -- --out "${OUT_DIR}" "${PASSTHROUGH[@]}"
 }
 
 case "${ONLY}" in

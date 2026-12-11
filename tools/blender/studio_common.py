@@ -1,27 +1,30 @@
 """
 Shared Headless Blender Studio utilities for One Ring (Tosin5S/or) HD-2D Pipeline.
 
-Supports Blender 3.6 LTS and Blender 4.0–4.4+ without external pip dependencies.
+Supports Blender 3.6 LTS and Blender 4.0–4.4+ with ZERO external pip/numpy dependencies
+(uses Python stdlib `array('f')` + Blender's native C-level `foreach_get`/`foreach_set`).
 Provides:
   - Unified orthographic isometric camera & 4-direction turntable (SE, SW, NE, NW)
   - Hades-style 3-point sunlit + cool sky fill + crisp rim-light rig
-  - Version-safe Principled BSDF & faction-mask material helpers
-  - Zero-dependency PNG sprite-sheet stitching via Blender Image + NumPy
+  - Version-safe Principled BSDF, Cycles/EEVEE setup (no OIDN requirement), & faction masks
+  - Zero-dependency PNG sprite-sheet stitching
   - Optional .blend / .glb source export for hybrid 3D readiness
 """
 
+from array import array
 import json
 import math
 import os
+import shutil
 import sys
 
 try:
+    import addon_utils
     import bpy
-    import numpy as np
     from mathutils import Euler, Vector
 except ImportError:
+    addon_utils = None
     bpy = None
-    np = None
     Euler = None
     Vector = None
 
@@ -29,12 +32,12 @@ except ImportError:
 # Directions matching src/sprites.js DIRECTIONS = ['SE', 'SW', 'NE', 'NW']
 DIRECTIONS = ["SE", "SW", "NE", "NW"]
 
-# Turntable Z-rotations (degrees) so the model faces SE, SW, NE, NW on screen
+# Turntable Z-rotations (degrees) so +Y-facing models point toward screen SE, SW, NE, NW
 DIR_YAW_DEG = {
-    "SE": -45.0,
-    "SW": -135.0,
-    "NE": 45.0,
-    "NW": 135.0,
+    "SE": -135.0,
+    "SW": 135.0,
+    "NE": -45.0,
+    "NW": 45.0,
 }
 
 # Exact 15 combat/life states matching src/sprites.js UNIT_STATES
@@ -57,13 +60,55 @@ UNIT_STATES = [
 ]
 
 
+class SpriteSheetBuffer:
+    """Zero-dependency float32 RGBA sprite sheet buffer using stdlib array('f')."""
+
+    def __init__(self, width, height):
+        self.width = int(width)
+        self.height = int(height)
+        # Native Blender bottom-up RGBA float32 buffer for direct foreach_set()
+        self.pixels = array("f", [0.0]) * (self.width * self.height * 4)
+
+    def blit_cell(self, frame_buf, frame_w, frame_h, row_idx, col_idx, cell_w, cell_h, alpha_scale=1.0):
+        """Place a bottom-up rendered frame into top-down grid slot (row_idx, col_idx)."""
+        dst_y_bottom = self.height - (row_idx + 1) * cell_h
+        dst_x0 = col_idx * cell_w
+        row_floats = cell_w * 4
+        src_stride = frame_w * 4
+        dst_stride = self.width * 4
+        if alpha_scale == 1.0:
+            for y in range(cell_h):
+                src_off = y * src_stride
+                dst_off = (dst_y_bottom + y) * dst_stride + dst_x0 * 4
+                self.pixels[dst_off : dst_off + row_floats] = frame_buf[src_off : src_off + row_floats]
+        else:
+            for y in range(cell_h):
+                src_off = y * src_stride
+                dst_off = (dst_y_bottom + y) * dst_stride + dst_x0 * 4
+                chunk = array("f", frame_buf[src_off : src_off + row_floats])
+                for a_idx in range(3, row_floats, 4):
+                    chunk[a_idx] *= alpha_scale
+                self.pixels[dst_off : dst_off + row_floats] = chunk
+
+    def save_png(self, out_path):
+        """Write buffer to PNG using Blender's native image encoder."""
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        img = bpy.data.images.new("PackedAtlas", width=self.width, height=self.height, alpha=True, float_buffer=False)
+        img.pixels.foreach_set(self.pixels)
+        img.filepath_raw = out_path
+        img.file_format = "PNG"
+        img.save()
+        bpy.data.images.remove(img)
+
+
 def parse_cli_args():
     """Parse arguments passed after `--` to `blender --background --python ...`."""
     argv = sys.argv
     extra = argv[argv.index("--") + 1 :] if "--" in argv else []
     opts = {
         "out_dir": os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "assets", "blender")),
-        "quality": "fast",  # 'fast' (EEVEE, quick iteration) or 'hq' (Cycles raytraced)
+        "quality": "fast",  # 'fast' (Cycles 8 spp CPU — fast headless) or 'hq' (Cycles 28 spp)
+        "engine": "cycles",  # 'cycles' (reliable headless) or 'eevee'
         "export_glb": False,
         "save_blend": True,
         "samples": None,
@@ -79,6 +124,12 @@ def parse_cli_args():
             i += 1
         elif tok == "--fast":
             opts["quality"] = "fast"
+            i += 1
+        elif tok == "--eevee":
+            opts["engine"] = "eevee"
+            i += 1
+        elif tok == "--cycles":
+            opts["engine"] = "cycles"
             i += 1
         elif tok == "--export-glb":
             opts["export_glb"] = True
@@ -107,28 +158,44 @@ def reset_scene():
     return scene
 
 
-def configure_render(scene, width, height, quality="fast", samples=None):
-    """Configure transparent RGBA isometric rendering compatible with Blender 3.6 and 4.x."""
-    if quality == "hq":
-        scene.render.engine = "CYCLES"
-        scene.cycles.device = "CPU"
-        scene.cycles.samples = samples or 32
-        scene.cycles.use_denoising = True
-        scene.cycles.max_bounces = 6
-        scene.cycles.diffuse_bounces = 3
-        scene.cycles.glossy_bounces = 3
-        scene.cycles.transparent_max_bounces = 6
-    else:
+def configure_render(scene, width, height, quality="fast", samples=None, engine="cycles"):
+    """
+    Configure transparent RGBA isometric rendering compatible with Blender 3.6 and 4.x.
+    Defaults to Cycles CPU with denoising safely disabled so builds without
+    OpenImageDenoise (e.g., Debian's Blender 4.3 package) render fast and cleanly.
+    """
+    if addon_utils is not None:
+        try:
+            addon_utils.enable("cycles", default_set=False, persistent=False)
+        except Exception:
+            pass
+
+    use_cycles = engine != "eevee" or quality == "hq"
+    if use_cycles:
+        try:
+            scene.render.engine = "CYCLES"
+            scene.cycles.device = "CPU"
+            scene.cycles.samples = samples or (28 if quality == "hq" else 8)
+            scene.cycles.use_adaptive_sampling = True
+            scene.cycles.adaptive_threshold = 0.03 if quality == "hq" else 0.08
+            # Explicitly disable OIDN so Linux distro builds compiled without OIDN never fail
+            scene.cycles.use_denoising = False
+            scene.cycles.max_bounces = 5 if quality == "hq" else 3
+            scene.cycles.diffuse_bounces = 2 if quality == "hq" else 1
+            scene.cycles.glossy_bounces = 2 if quality == "hq" else 1
+            scene.cycles.transparent_max_bounces = 4
+        except Exception:
+            use_cycles = False
+
+    if not use_cycles:
         available = {item.identifier for item in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items}
         if "BLENDER_EEVEE_NEXT" in available:
             scene.render.engine = "BLENDER_EEVEE_NEXT"
         elif "BLENDER_EEVEE" in available:
             scene.render.engine = "BLENDER_EEVEE"
-        else:
-            scene.render.engine = "CYCLES"
         if hasattr(scene, "eevee"):
             if hasattr(scene.eevee, "taa_render_samples"):
-                scene.eevee.taa_render_samples = samples or 16
+                scene.eevee.taa_render_samples = samples or 12
             if hasattr(scene.eevee, "use_gtao"):
                 scene.eevee.use_gtao = True
 
@@ -141,30 +208,32 @@ def configure_render(scene, width, height, quality="fast", samples=None):
     scene.render.image_settings.color_depth = "8"
     scene.render.image_settings.compression = 15
 
-    # Crisp stylized color management
-    try:
-        scene.view_settings.view_transform = "Standard"
-    except Exception:
-        pass
-    scene.view_settings.exposure = 0.12
+    # Filmic / AgX color management so fire, magma & sunlit roofs keep rich saturation
+    for vt in ("AgX", "Filmic", "Standard"):
+        try:
+            scene.view_settings.view_transform = vt
+            break
+        except Exception:
+            continue
+    scene.view_settings.exposure = -0.22
 
 
 def setup_hades_lighting(scene):
     """Create warm sunlit key + cool sky fill + punchy Hades rim backlight."""
     # 1. Warm Sunlight Key
     key_data = bpy.data.lights.new("KeySun", type="SUN")
-    key_data.energy = 3.8
-    key_data.color = (1.0, 0.94, 0.82)
-    key_data.angle = math.radians(4.5)
+    key_data.energy = 2.4
+    key_data.color = (1.0, 0.93, 0.80)
+    key_data.angle = math.radians(5.0)
     key_obj = bpy.data.objects.new("KeySun", key_data)
     scene.collection.objects.link(key_obj)
-    key_obj.rotation_euler = Euler((math.radians(48), math.radians(16), math.radians(-38)), "XYZ")
+    key_obj.rotation_euler = Euler((math.radians(46), math.radians(18), math.radians(-38)), "XYZ")
 
     # 2. Cool Sky Fill (lifts shadows so armor/tunics stay readable in combat)
     fill_data = bpy.data.lights.new("SkyFill", type="AREA")
-    fill_data.energy = 110.0
-    fill_data.color = (0.62, 0.78, 1.0)
-    fill_data.size = 6.0
+    fill_data.energy = 52.0
+    fill_data.color = (0.56, 0.74, 1.0)
+    fill_data.size = 6.5
     fill_obj = bpy.data.objects.new("SkyFill", fill_data)
     scene.collection.objects.link(fill_obj)
     fill_obj.location = (-4.5, 4.0, 4.2)
@@ -172,9 +241,9 @@ def setup_hades_lighting(scene):
 
     # 3. Crisp Hades Rim Backlight (carves bright silhouette edge for fighting readability)
     rim_data = bpy.data.lights.new("CombatRim", type="AREA")
-    rim_data.energy = 210.0
-    rim_data.color = (1.0, 0.82, 0.48)
-    rim_data.size = 3.5
+    rim_data.energy = 95.0
+    rim_data.color = (1.0, 0.80, 0.44)
+    rim_data.size = 3.8
     rim_obj = bpy.data.objects.new("CombatRim", rim_data)
     scene.collection.objects.link(rim_obj)
     rim_obj.location = (-3.2, -4.6, 3.4)
@@ -207,11 +276,22 @@ def setup_iso_camera(scene, ortho_scale=3.2, target_z=0.95, distance=12.0, pitch
     return cam_obj
 
 
-def make_pbr_mat(name, color, metallic=0.0, roughness=0.55, emission=None, emission_strength=0.0, alpha=1.0):
-    """Create a version-safe Principled BSDF material (Blender 3.6 + 4.x)."""
+def make_pbr_mat(
+    name,
+    color,
+    metallic=0.0,
+    roughness=0.55,
+    emission=None,
+    emission_strength=0.0,
+    alpha=1.0,
+    bump_strength=0.14,
+    bump_scale=14.0,
+):
+    """Create a version-safe Principled BSDF material with tactile procedural surface bump."""
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    nt = mat.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
     if bsdf:
         rgba = (color[0], color[1], color[2], 1.0)
         bsdf.inputs["Base Color"].default_value = rgba
@@ -225,6 +305,15 @@ def make_pbr_mat(name, color, metallic=0.0, roughness=0.55, emission=None, emiss
                 bsdf.inputs[em_key].default_value = (emission[0], emission[1], emission[2], 1.0)
             if "Emission Strength" in bsdf.inputs:
                 bsdf.inputs["Emission Strength"].default_value = emission_strength
+        if bump_strength > 0.0:
+            noise = nt.nodes.new("ShaderNodeTexNoise")
+            noise.inputs["Scale"].default_value = bump_scale
+            noise.inputs["Detail"].default_value = 5.0
+            bump = nt.nodes.new("ShaderNodeBump")
+            bump.inputs["Strength"].default_value = bump_strength
+            bump.inputs["Distance"].default_value = 0.08
+            nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+            nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     return mat
 
 
@@ -273,39 +362,23 @@ def restore_materials(backup):
                 obj.material_slots[idx].material = m
 
 
-def render_frame_pixels(scene, tmp_path):
-    """Render current scene frame to tmp_path and return (H, W, 4) float32 NumPy RGBA array."""
+def render_frame_buffer(scene, tmp_path):
+    """Render current scene frame to tmp_path and return (array('f'), w, h) in bottom-up RGBA."""
     scene.render.filepath = tmp_path
     bpy.ops.render.render(write_still=True)
     img = bpy.data.images.load(tmp_path, check_existing=False)
     w, h = img.size[0], img.size[1]
-    px = np.array(img.pixels[:], dtype=np.float32).reshape((h, w, 4))
+    buf = array("f", [0.0]) * (w * h * 4)
+    img.pixels.foreach_get(buf)
     bpy.data.images.remove(img)
-    return px
+    return buf, w, h
 
 
-def save_rgba_sheet(rgba_top_down, out_path):
-    """
-    Write a top-down (H, W, 4) float32 RGBA NumPy array as a PNG via Blender's native writer.
-    Flips vertically back to Blender's bottom-up pixel buffer automatically.
-    """
+def render_still_png(scene, out_path):
+    """Render current scene frame directly to out_path as RGBA PNG."""
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    h, w, _ = rgba_top_down.shape
-    bottom_up = np.flipud(rgba_top_down).reshape(-1)
-    img = bpy.data.images.new("PackedAtlas", width=w, height=h, alpha=True, float_buffer=False)
-    img.pixels.foreach_set(bottom_up)
-    img.filepath_raw = out_path
-    img.file_format = "PNG"
-    img.save()
-    bpy.data.images.remove(img)
-
-
-def blit_cell(sheet_top_down, frame_bottom_up, row_idx, col_idx, cell_w, cell_h):
-    """Place a bottom-up rendered frame into top-down sprite sheet grid cell (row_idx, col_idx)."""
-    frame_top_down = np.flipud(frame_bottom_up)
-    y0 = row_idx * cell_h
-    x0 = col_idx * cell_w
-    sheet_top_down[y0 : y0 + cell_h, x0 : x0 + cell_w, :] = frame_top_down
+    scene.render.filepath = out_path
+    bpy.ops.render.render(write_still=True)
 
 
 def save_reusable_3d_assets(out_dir, asset_name, save_blend=True, export_glb=False):
@@ -313,7 +386,14 @@ def save_reusable_3d_assets(out_dir, asset_name, save_blend=True, export_glb=Fal
     src_dir = os.path.join(out_dir, "sources")
     os.makedirs(src_dir, exist_ok=True)
     if save_blend:
-        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(src_dir, f"{asset_name}.blend"))
+        blend_path = os.path.join(src_dir, f"{asset_name}.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=blend_path)
+        bak = blend_path + "1"
+        if os.path.exists(bak):
+            try:
+                os.remove(bak)
+            except OSError:
+                pass
     if export_glb:
         try:
             bpy.ops.export_scene.gltf(
