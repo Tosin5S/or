@@ -371,7 +371,8 @@
         "frames": 6,
         "fps": 13
       }
-    ]
+    ],
+    "normal": "units/unit_atlas_normal.png"
   },
   "bosses": {
     "mammoth": {
@@ -439,6 +440,7 @@
     "town_center": {
       "file": "buildings/town_center.png",
       "mask": "buildings/town_center_mask.png",
+      "normal": "buildings/town_center_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -447,6 +449,7 @@
     "hut": {
       "file": "buildings/hut.png",
       "mask": "buildings/hut_mask.png",
+      "normal": "buildings/hut_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -455,6 +458,7 @@
     "barracks": {
       "file": "buildings/barracks.png",
       "mask": "buildings/barracks_mask.png",
+      "normal": "buildings/barracks_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -463,6 +467,7 @@
     "forge": {
       "file": "buildings/forge.png",
       "mask": "buildings/forge_mask.png",
+      "normal": "buildings/forge_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -471,6 +476,7 @@
     "shrine": {
       "file": "buildings/shrine.png",
       "mask": "buildings/shrine_mask.png",
+      "normal": "buildings/shrine_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -479,6 +485,7 @@
     "tower": {
       "file": "buildings/tower.png",
       "mask": "buildings/tower_mask.png",
+      "normal": "buildings/tower_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -487,6 +494,7 @@
     "market": {
       "file": "buildings/market.png",
       "mask": "buildings/market_mask.png",
+      "normal": "buildings/market_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -495,6 +503,7 @@
     "gatehouse": {
       "file": "buildings/gatehouse.png",
       "mask": "buildings/gatehouse_mask.png",
+      "normal": "buildings/gatehouse_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -503,6 +512,7 @@
     "shipyard": {
       "file": "buildings/shipyard.png",
       "mask": "buildings/shipyard_mask.png",
+      "normal": "buildings/shipyard_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -511,6 +521,7 @@
     "quarry": {
       "file": "buildings/quarry.png",
       "mask": "buildings/quarry_mask.png",
+      "normal": "buildings/quarry_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -519,6 +530,7 @@
     "sawmill": {
       "file": "buildings/sawmill.png",
       "mask": "buildings/sawmill_mask.png",
+      "normal": "buildings/sawmill_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -527,6 +539,7 @@
     "kitchen": {
       "file": "buildings/kitchen.png",
       "mask": "buildings/kitchen_mask.png",
+      "normal": "buildings/kitchen_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -535,6 +548,7 @@
     "wonder": {
       "file": "buildings/wonder.png",
       "mask": "buildings/wonder_mask.png",
+      "normal": "buildings/wonder_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -543,6 +557,7 @@
     "wall": {
       "file": "buildings/wall.png",
       "mask": "buildings/wall_mask.png",
+      "normal": "buildings/wall_normal.png",
       "drawX": -64,
       "drawY": -102,
       "drawWidth": 128,
@@ -698,6 +713,636 @@
       "frames": 16,
       "cellWidth": 128,
       "cellHeight": 128
+    }
+  },
+  "archetypes": {
+    "hero_t101s": {
+      "base": "units/arch_hero_t101s_base.png",
+      "mask": "units/arch_hero_t101s_mask.png",
+      "normal": "units/arch_hero_t101s_normal.png",
+      "cellWidth": 128,
+      "cellHeight": 128,
+      "drawWidth": 62,
+      "drawHeight": 62,
+      "footOffsetY": 9,
+      "maxFrames": 6,
+      "rows": [
+        {
+          "state": "idle",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "walk",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "attack",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "dodge",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "block",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "bend_cast",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 12
+        }
+      ]
+    },
+    "archer": {
+      "base": "units/arch_archer_base.png",
+      "mask": "units/arch_archer_mask.png",
+      "normal": "units/arch_archer_normal.png",
+      "cellWidth": 128,
+      "cellHeight": 128,
+      "drawWidth": 58,
+      "drawHeight": 58,
+      "footOffsetY": 9,
+      "maxFrames": 6,
+      "rows": [
+        {
+          "state": "idle",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "walk",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "attack",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "dodge",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "block",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "bend_cast",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 12
+        }
+      ]
+    },
+    "fire_bender": {
+      "base": "units/arch_fire_bender_base.png",
+      "mask": "units/arch_fire_bender_mask.png",
+      "normal": "units/arch_fire_bender_normal.png",
+      "cellWidth": 128,
+      "cellHeight": 128,
+      "drawWidth": 58,
+      "drawHeight": 58,
+      "footOffsetY": 9,
+      "maxFrames": 6,
+      "rows": [
+        {
+          "state": "idle",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "walk",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "attack",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "dodge",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "block",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "bend_cast",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 12
+        }
+      ]
+    },
+    "mystic_bender": {
+      "base": "units/arch_mystic_bender_base.png",
+      "mask": "units/arch_mystic_bender_mask.png",
+      "normal": "units/arch_mystic_bender_normal.png",
+      "cellWidth": 128,
+      "cellHeight": 128,
+      "drawWidth": 58,
+      "drawHeight": 58,
+      "footOffsetY": 9,
+      "maxFrames": 6,
+      "rows": [
+        {
+          "state": "idle",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "idle",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 4
+        },
+        {
+          "state": "walk",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "walk",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 11
+        },
+        {
+          "state": "attack",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "attack",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 13
+        },
+        {
+          "state": "dodge",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "dodge",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 14
+        },
+        {
+          "state": "block",
+          "dir": "SE",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "SW",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "NE",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "block",
+          "dir": "NW",
+          "frames": 4,
+          "fps": 10
+        },
+        {
+          "state": "bend_cast",
+          "dir": "SE",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "SW",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "NE",
+          "frames": 6,
+          "fps": 12
+        },
+        {
+          "state": "bend_cast",
+          "dir": "NW",
+          "frames": 6,
+          "fps": 12
+        }
+      ]
     }
   }
 }

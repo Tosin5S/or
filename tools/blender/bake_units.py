@@ -33,11 +33,13 @@ from studio_common import (
     parse_cli_args,
     render_frame_buffer,
     reset_scene,
+    restore_from_normal_map_pass,
     restore_materials,
     save_reusable_3d_assets,
     setup_hades_lighting,
     setup_iso_camera,
     swap_to_faction_mask_pass,
+    swap_to_normal_map_pass,
 )
 
 
@@ -319,6 +321,7 @@ def main():
     num_rows = len(rows_meta)
     sheet_base = SpriteSheetBuffer(max_frames * cell_w, num_rows * cell_h)
     sheet_mask = SpriteSheetBuffer(max_frames * cell_w, num_rows * cell_h)
+    sheet_norm = SpriteSheetBuffer(max_frames * cell_w, num_rows * cell_h)
 
     scene = reset_scene()
     configure_render(scene, cell_w, cell_h, quality=opts["quality"], samples=opts["samples"], engine=opts["engine"])
@@ -357,10 +360,22 @@ def main():
             scene.cycles.samples = orig_samples
         restore_materials(backup)
 
+        # Pass 3: OpenGL Camera-Space Normal Map (for Godot 4 HD-2D dynamic lighting!)
+        norm_state = swap_to_normal_map_pass(scene, meshes)
+        for r_idx, row in enumerate(rows_meta):
+            joints["turntable"].rotation_euler.z = math.radians(DIR_YAW_DEG[row["dir"]])
+            for f_idx in range(row["frames"]):
+                apply_combat_pose(joints, row["state"], f_idx, row["frames"])
+                buf, fw, fh = render_frame_buffer(scene, tmp_png)
+                sheet_norm.blit_cell(buf, fw, fh, r_idx, f_idx, cell_w, cell_h)
+        restore_from_normal_map_pass(scene, norm_state)
+
     base_rel = "units/unit_atlas_base.png"
     mask_rel = "units/unit_atlas_mask.png"
+    norm_rel = "units/unit_atlas_normal.png"
     sheet_base.save_png(os.path.join(opts["out_dir"], base_rel))
     sheet_mask.save_png(os.path.join(opts["out_dir"], mask_rel))
+    sheet_norm.save_png(os.path.join(opts["out_dir"], norm_rel))
 
     merge_manifest_section(
         opts["out_dir"],
@@ -368,6 +383,7 @@ def main():
         {
             "base": base_rel,
             "mask": mask_rel,
+            "normal": norm_rel,
             "cellWidth": cell_w,
             "cellHeight": cell_h,
             "drawWidth": 58,

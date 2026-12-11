@@ -6,6 +6,22 @@
       "file": "warrior.glb",
       "bytes": 196356
     },
+    "arch_hero_t101s": {
+      "file": "arch_hero_t101s.glb",
+      "bytes": 285832
+    },
+    "arch_archer": {
+      "file": "arch_archer.glb",
+      "bytes": 106764
+    },
+    "arch_fire_bender": {
+      "file": "arch_fire_bender.glb",
+      "bytes": 117920
+    },
+    "arch_mystic_bender": {
+      "file": "arch_mystic_bender.glb",
+      "bytes": 114712
+    },
     "boss_mammoth": {
       "file": "boss_mammoth.glb",
       "bytes": 135380

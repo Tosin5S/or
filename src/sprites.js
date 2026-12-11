@@ -2078,13 +2078,30 @@ export class VillagerSpriteBank {
     const baseScale = (unit.hasOneRing ? 1.28 : unit.isWraith ? 1.22 : 1.0) * (unit.childScale || 1.0);
     const cfg = UNIT_STATES[animState] || UNIT_STATES.idle;
     const rawFrame = Math.floor(animTime * cfg.fps);
-    const frameIndex = (animState === 'attack' || animState === 'dodge' || animState === 'earth_stomp')
-      ? Math.min(cfg.frames - 1, rawFrame)
-      : (rawFrame % cfg.frames);
 
-    const bAtlas = blenderAssets.getUnitAtlas(factionColor);
-    const bRow = bAtlas ? bAtlas.rowIndex.get(`${animState}:${dir}`) : undefined;
+    // Prefer archetype-specific Blender combat rig (Hero t101s, Archer, Fire/Mystic Bender) when baked
+    const archStateMap = {
+      chop: 'attack',
+      build: 'attack',
+      earth_stomp: 'bend_cast',
+      fire_kata: 'bend_cast',
+      fire_jet: 'walk',
+      air_levitate: 'idle',
+      air_flight: 'walk',
+      water_surf: 'walk',
+      swim: 'walk',
+    };
+    const archAtlas = blenderAssets.getArchetypeAtlas(unit, factionColor);
+    const archState = archStateMap[animState] || animState;
+    const archRowInfo = archAtlas ? archAtlas.rowIndex.get(`${archState}:${dir}`) : undefined;
+
+    const bAtlas = archRowInfo ? archAtlas : blenderAssets.getUnitAtlas(factionColor);
+    const bRow = archRowInfo ? archRowInfo.idx : (bAtlas ? bAtlas.rowIndex.get(`${animState}:${dir}`) : undefined);
     const useBlenderUnit = Boolean(bAtlas && typeof bRow === 'number');
+    const effFrames = archRowInfo ? archRowInfo.frames : cfg.frames;
+    const frameIndex = (animState === 'attack' || animState === 'dodge' || animState === 'earth_stomp')
+      ? Math.min(effFrames - 1, rawFrame)
+      : (rawFrame % effFrames);
     const row = useBlenderUnit ? bRow : (this.rowIndex.get(`${animState}:${dir}`) ?? 0);
     const atlas = useBlenderUnit ? bAtlas.canvas : this.getAtlas(factionColor);
     const srcCellW = useBlenderUnit ? bAtlas.cellWidth : this.cellWidth;

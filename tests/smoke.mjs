@@ -634,6 +634,12 @@ game.cam.zoom = 1.04;
   const mockManifest = {
     version: 1,
     units: { base: 'units/base.png', mask: 'units/mask.png', cellWidth: 128, cellHeight: 128, drawWidth: 58, drawHeight: 58, footOffsetY: 9, rows },
+    archetypes: {
+      hero_t101s: { base: 'units/arch_hero_t101s_base.png', mask: 'units/arch_hero_t101s_mask.png', normal: 'units/arch_hero_t101s_normal.png', cellWidth: 128, cellHeight: 128, drawWidth: 62, drawHeight: 62, footOffsetY: 9, rows: rows.slice(0, 24) },
+      archer: { base: 'units/arch_archer_base.png', mask: 'units/arch_archer_mask.png', normal: 'units/arch_archer_normal.png', cellWidth: 128, cellHeight: 128, drawWidth: 58, drawHeight: 58, footOffsetY: 9, rows: rows.slice(0, 24) },
+      fire_bender: { base: 'units/arch_fire_bender_base.png', mask: 'units/arch_fire_bender_mask.png', normal: 'units/arch_fire_bender_normal.png', cellWidth: 128, cellHeight: 128, drawWidth: 58, drawHeight: 58, footOffsetY: 9, rows: rows.slice(0, 24) },
+      mystic_bender: { base: 'units/arch_mystic_bender_base.png', mask: 'units/arch_mystic_bender_mask.png', normal: 'units/arch_mystic_bender_normal.png', cellWidth: 128, cellHeight: 128, drawWidth: 58, drawHeight: 58, footOffsetY: 9, rows: rows.slice(0, 24) },
+    },
     bosses: {
       mammoth: { file: 'bosses/mammoth.png', cellWidth: 192, cellHeight: 192, drawWidth: 134, drawHeight: 134, frames: 6, fps: 8, directions: dirs },
       magma_behemoth: { file: 'bosses/magma.png', cellWidth: 192, cellHeight: 192, drawWidth: 134, drawHeight: 134, frames: 6, fps: 8, directions: dirs },
@@ -666,6 +672,14 @@ game.cam.zoom = 1.04;
   const preloaded = {
     'units:base': mkMockImg(1024, 7680),
     'units:mask': mkMockImg(1024, 7680),
+    'arch:hero_t101s:base': mkMockImg(768, 3072),
+    'arch:hero_t101s:mask': mkMockImg(768, 3072),
+    'arch:archer:base': mkMockImg(768, 3072),
+    'arch:archer:mask': mkMockImg(768, 3072),
+    'arch:fire_bender:base': mkMockImg(768, 3072),
+    'arch:fire_bender:mask': mkMockImg(768, 3072),
+    'arch:mystic_bender:base': mkMockImg(768, 3072),
+    'arch:mystic_bender:mask': mkMockImg(768, 3072),
     'boss:mammoth': mkMockImg(1152, 768),
     'boss:magma_behemoth': mkMockImg(1152, 768),
     'boss:leviathan': mkMockImg(1152, 768),
@@ -692,6 +706,10 @@ game.cam.zoom = 1.04;
   ba.registerManifest(mockManifest, false, preloaded);
   const blueAtlas = ba.getUnitAtlas('#2e6fd9');
   const redAtlas = ba.getUnitAtlas('#c93b2b');
+  const heroAtlas = ba.getArchetypeAtlas({ isT101s: true }, '#2e6fd9');
+  const archerAtlas = ba.getArchetypeAtlas({ fightingStyle: 'archery' }, '#2e6fd9');
+  const fireAtlas = ba.getArchetypeAtlas({ bender: 'fire' }, '#c93b2b');
+  const mysticAtlas = ba.getArchetypeAtlas({ bender: 'water' }, '#2e6fd9');
   const tcSprite = ba.getBuildingSprite('town_center', 2, '#2e6fd9');
   const houseAlias = ba.getBuildingSprite('house', 2, '#c93b2b');
   const bossSheet = ba.getBossSheet('🦖 Elder Titan Mammoth');
@@ -699,11 +717,16 @@ game.cam.zoom = 1.04;
   const vfxBook = ba.getVfxFlipbook('ring_shockwave');
 
   assert(
-    blueAtlas && redAtlas && blueAtlas.canvas !== redAtlas.canvas && tcSprite && houseAlias && bossSheet && collapseStrip && vfxBook,
-    'BlenderAssetPack resolves tinted unit/building atlases, aliases, World Bosses, collapse strips & VFX flipbooks'
+    blueAtlas && redAtlas && blueAtlas.canvas !== redAtlas.canvas &&
+    heroAtlas?.archKey === 'hero_t101s' && archerAtlas?.archKey === 'archer' &&
+    fireAtlas?.archKey === 'fire_bender' && mysticAtlas?.archKey === 'mystic_bender' &&
+    tcSprite && houseAlias && bossSheet && collapseStrip && vfxBook,
+    'BlenderAssetPack resolves tinted unit/archetype/building atlases, aliases, World Bosses, collapse strips & VFX flipbooks'
   );
 
-  // Full render pass exercising all Blender hooks (units, boss, buildings, collapse, galley, siege, biomes, VFX)
+  // Full render pass exercising all Blender hooks (archetypes, units, boss, buildings, collapse, galley, siege, biomes, VFX)
+  if (game.villagers[1]) game.villagers[1].fightingStyle = 'archery';
+  if (game.villagers[2]) game.villagers[2].bender = 'water';
   game.parryRings.push({ x: game.cam.x, y: game.cam.y, radius: 14, maxRadius: 240, color: '#f43f5e', life: 0.5 });
   game._worldOrder.collapsingStructures.push({ x: game.cam.x + 40, y: game.cam.y, radius: 32, type: 'tower', name: 'BlenderTower', maxHp: 500, life: 0.8, maxLife: 1.45 });
   if (game.worldBosses[0]) {
@@ -857,7 +880,7 @@ game.cam.zoom = 1.04;
   class MockGLTFLoader {
     load(url, onLoad) {
       const root = new Obj3D('GLBRoot');
-      if (url.includes('warrior.glb')) {
+      if (url.includes('warrior.glb') || url.includes('arch_')) {
         for (const jn of ['RootPelvis', 'Torso', 'HeadJoint', 'ShoulderR', 'SwordJoint', 'ShoulderL', 'HipR', 'HipL', 'CapeJoint']) {
           root.add(new Obj3D(jn));
         }
@@ -870,7 +893,7 @@ game.cam.zoom = 1.04;
   }
 
   const ok3d = await game.toggle3DMode({ THREE: MockTHREE, GLTFLoader: MockGLTFLoader });
-  assert(ok3d && game.mode3D === true && game._renderer3d.modelsLoadedCount === 21, `3D Blender WebGL mode activates and loads all ${game._renderer3d.modelsLoadedCount}/21 GLB templates`);
+  assert(ok3d && game.mode3D === true && game._renderer3d.modelsLoadedCount === 25, `3D Blender WebGL mode activates and loads all ${game._renderer3d.modelsLoadedCount}/25 GLB templates`);
 
   // Trigger combat slash, boss, meteors, collapse debris & orbit/duel controls across Day & Night
   if (game.villagers[0]) {

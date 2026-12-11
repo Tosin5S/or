@@ -34,11 +34,13 @@ from studio_common import (
     render_frame_buffer,
     render_still_png,
     reset_scene,
+    restore_from_normal_map_pass,
     restore_materials,
     save_reusable_3d_assets,
     setup_hades_lighting,
     setup_iso_camera,
     swap_to_faction_mask_pass,
+    swap_to_normal_map_pass,
 )
 
 
@@ -327,9 +329,15 @@ def main():
         render_still_png(scene, os.path.join(opts["out_dir"], rel_mask))
         restore_materials(backup)
 
+        norm_state = swap_to_normal_map_pass(scene, objs)
+        rel_norm = f"buildings/{b_type}_normal.png"
+        render_still_png(scene, os.path.join(opts["out_dir"], rel_norm))
+        restore_from_normal_map_pass(scene, norm_state)
+
         bldg_manifest[b_type] = {
             "file": rel_base,
             "mask": rel_mask,
+            "normal": rel_norm,
             "drawX": -64,
             "drawY": -102,
             "drawWidth": 128,
