@@ -7,10 +7,20 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="styles.css" />
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+    }
+    </script>
 </head>
 <body>
     <!-- 2.5D / HD-2D & 3D GLOBE CANVAS -->
     <canvas id="gameCanvas"></canvas>
+    <!-- REAL-TIME 3D BLENDER WEBGL CANVAS -->
+    <canvas id="gameCanvas3D" class="hidden"></canvas>
 
     <!-- MAIN HUD LAYER -->
     <div class="hud-layer">
@@ -42,6 +52,9 @@
                 <div class="stone-panel rounded-xl px-2 py-1 flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full min-w-0">
                     <button onclick="game.cycleCameraTilt()" class="stone-btn px-2 py-1 rounded-lg text-[10px] font-bold text-amber-200 shrink-0">
                         📐 <span id="tiltBtnText">2.5D 55°</span>
+                    </button>
+                    <button onclick="game.toggle3DMode()" class="ring-btn px-2 py-1 rounded-lg text-[10px] font-bold text-amber-200 shrink-0" title="Toggle Real-Time 3D Blender WebGL World (V)">
+                        🧊 <span id="blender3dBtnLabel">3D World</span>
                     </button>
                     <button onclick="game.toggleGlobeMode()" class="imperial-btn px-2 py-1 rounded-lg text-[10px] font-bold text-cyan-200 shrink-0">
                         🌐 <span id="globeBtnText">3D Globe</span>
@@ -171,6 +184,13 @@
                     <span>💎 Cavern</span>
                     <span>💍 Ring</span>
                 </div>
+            </div>
+
+            <!-- 3D BLENDER WEBGL CAMERA CONTROLS HINT BAR -->
+            <div id="blender3dHintBar" class="hidden self-center hud-interactive stone-panel rounded-xl px-3 py-1 border border-amber-400/60 flex items-center gap-2 text-[10px] text-amber-100 shadow-xl">
+                <span class="font-bold text-amber-300">🧊 3D Blender Mode</span>
+                <span class="text-stone-300">Right-Drag / Q·E: Orbit • R·T: Tilt • Scroll: Zoom • Click: Select/Command • V: 2.5D</span>
+                <button onclick="game.toggle3DDuelPreset()" class="ring-btn px-2 py-0.5 rounded text-[10px] font-bold text-yellow-200">⚔️ 3D Duel Cam (C)</button>
             </div>
 
             <!-- POPUP PANEL 1: ECONOMY, PERSONAL WALLETS & IMPERIAL TAXATION -->

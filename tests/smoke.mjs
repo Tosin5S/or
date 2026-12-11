@@ -720,6 +720,180 @@ game.cam.zoom = 1.04;
   assert(canvasNaNs === 0, 'Full HD-2D Blender asset render pass completes with 0 Canvas NaNs and balanced ctx depth');
 }
 
+// 28. Real-Time 3D Blender WebGL Mode (Three3DWorldRenderer + mock THREE/GLTFLoader)
+{
+  let threeRenderCalls = 0;
+  let threeNaNs = 0;
+  const chkNum = (n) => { if (typeof n === 'number' && !Number.isFinite(n)) threeNaNs++; };
+
+  class Vec3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    set(x, y, z) { chkNum(x); chkNum(y); chkNum(z); this.x = x; this.y = y; this.z = z; return this; }
+    setScalar(s) { return this.set(s, s, s); }
+  }
+  class Vec2 {
+    constructor(x = 0, y = 0) { this.x = x; this.y = y; }
+    set(x, y) { this.x = x; this.y = y; return this; }
+  }
+  class Color {
+    constructor(c = 0xffffff) { this.val = c; }
+    setHex(h) { this.val = h; return this; }
+    copy(other) { this.val = other.val; return this; }
+  }
+  class Mat {
+    constructor(p = {}) {
+      this.name = p.name || '';
+      this.color = new Color(p.color ?? 0xffffff);
+      this.emissive = new Color(0x000000);
+      this.opacity = p.opacity ?? 1;
+      this.transparent = Boolean(p.transparent);
+    }
+    clone() { return new Mat({ name: this.name, color: this.color.val, opacity: this.opacity, transparent: this.transparent }); }
+  }
+  class Obj3D {
+    constructor(name = '') {
+      this.name = name;
+      this.position = new Vec3();
+      this.rotation = new Vec3();
+      this.scale = new Vec3(1, 1, 1);
+      this.children = [];
+      this.visible = true;
+      this.castShadow = false;
+      this.receiveShadow = false;
+    }
+    add(...objs) { for (const o of objs) if (o) this.children.push(o); return this; }
+    remove(o) { const i = this.children.indexOf(o); if (i !== -1) this.children.splice(i, 1); }
+    lookAt(x, y, z) { chkNum(x); chkNum(y); chkNum(z); }
+    traverse(fn) { fn(this); for (const c of this.children) c.traverse(fn); }
+    getObjectByName(n) {
+      if (this.name === n) return this;
+      for (const c of this.children) { const f = c.getObjectByName(n); if (f) return f; }
+      return null;
+    }
+    clone(deep = true) {
+      const copy = new Obj3D(this.name);
+      copy.isMesh = this.isMesh;
+      copy.material = this.material;
+      if (deep) for (const c of this.children) copy.add(c.clone(true));
+      return copy;
+    }
+  }
+  class Geo {
+    constructor(count = 16) {
+      const arr = new Float32Array(count * 3);
+      this.attributes = {
+        position: {
+          count,
+          array: arr,
+          getX: (i) => arr[i * 3],
+          getY: (i) => arr[i * 3 + 1],
+          getZ: (i) => arr[i * 3 + 2],
+          setY: (i, v) => { chkNum(v); arr[i * 3 + 1] = v; },
+        },
+      };
+    }
+    rotateX() {}
+    setAttribute(k, attr) { this.attributes[k] = attr; }
+    computeVertexNormals() {}
+  }
+  class Mesh extends Obj3D {
+    constructor(geo, mat, name = '') {
+      super(name);
+      this.isMesh = true;
+      this.geometry = geo;
+      this.material = mat || new Mat();
+    }
+  }
+  const MockTHREE = {
+    DoubleSide: 2,
+    PCFSoftShadowMap: 2,
+    ACESFilmicToneMapping: 4,
+    Vector3: Vec3,
+    Vector2: Vec2,
+    Color,
+    FogExp2: class { constructor(c, d) { this.color = new Color(c); this.density = d; } },
+    Scene: class extends Obj3D { constructor() { super('Scene'); this.background = new Color(); } },
+    Group: class extends Obj3D {},
+    Mesh,
+    MeshStandardMaterial: Mat,
+    MeshBasicMaterial: Mat,
+    PlaneGeometry: class extends Geo { constructor(_w, _h, sx = 4, sy = 4) { super((sx + 1) * (sy + 1)); } },
+    RingGeometry: class extends Geo {},
+    SphereGeometry: class extends Geo {},
+    BoxGeometry: class extends Geo {},
+    CylinderGeometry: class extends Geo {},
+    TorusGeometry: class extends Geo {},
+    BufferAttribute: class {
+      constructor(arr, itemSize) { this.array = arr; this.itemSize = itemSize; this.count = arr.length / itemSize; }
+      setXYZ(i, x, y, z) { chkNum(x); chkNum(y); chkNum(z); this.array[i * 3] = x; this.array[i * 3 + 1] = y; this.array[i * 3 + 2] = z; }
+    },
+    PerspectiveCamera: class extends Obj3D {
+      constructor(fov, aspect) { super('Cam'); this.fov = fov; this.aspect = aspect; }
+      updateProjectionMatrix() {}
+    },
+    HemisphereLight: class extends Obj3D { constructor() { super('Hemi'); this.intensity = 1; } },
+    DirectionalLight: class extends Obj3D {
+      constructor() {
+        super('Sun');
+        this.color = new Color();
+        this.intensity = 1;
+        this.target = new Obj3D('SunTarget');
+        this.shadow = { mapSize: { width: 0, height: 0 }, camera: {}, bias: 0 };
+      }
+    },
+    PointLight: class extends Obj3D { constructor() { super('Point'); this.color = new Color(); this.intensity = 0; } },
+    Plane: class { constructor(n, c) { this.normal = n; this.constant = c; } },
+    Raycaster: class {
+      constructor() { this.ray = { intersectPlane: (_p, out) => { out.set(1, 0, 1); return out; } }; }
+      setFromCamera() {}
+    },
+    WebGLRenderer: class {
+      constructor() { this.shadowMap = { enabled: false }; }
+      setPixelRatio() {}
+      setSize() {}
+      render() { threeRenderCalls++; }
+    },
+  };
+  class MockGLTFLoader {
+    load(url, onLoad) {
+      const root = new Obj3D('GLBRoot');
+      if (url.includes('warrior.glb')) {
+        for (const jn of ['RootPelvis', 'Torso', 'HeadJoint', 'ShoulderR', 'SwordJoint', 'ShoulderL', 'HipR', 'HipL', 'CapeJoint']) {
+          root.add(new Obj3D(jn));
+        }
+        root.add(new Mesh(new Geo(4), new Mat({ name: 'FactionTunic' }), 'Surcoat'));
+      } else {
+        root.add(new Mesh(new Geo(4), new Mat({ name: 'FactionRoof' }), 'Body'));
+      }
+      onLoad({ scene: root });
+    }
+  }
+
+  const ok3d = await game.toggle3DMode({ THREE: MockTHREE, GLTFLoader: MockGLTFLoader });
+  assert(ok3d && game.mode3D === true && game._renderer3d.modelsLoadedCount === 21, `3D Blender WebGL mode activates and loads all ${game._renderer3d.modelsLoadedCount}/21 GLB templates`);
+
+  // Trigger combat slash, boss, meteors, collapse debris & orbit/duel controls across Day & Night
+  if (game.villagers[0]) {
+    game.villagers[0].swingAnim = 0.25;
+    game.villagers[0].bender = 'fire';
+  }
+  game.keysDown.add('q');
+  game.keysDown.add('r');
+  game.lightingMode = 2; // Night with dynamic 3D PointLights
+  game.render();
+  game.toggle3DDuelPreset();
+  game.lightingMode = 0;
+  game.render();
+  game.keysDown.clear();
+  game._renderer3d.handle3DClick(640, 360, false);
+
+  const exited3d = !(await game.toggle3DMode());
+  assert(
+    threeRenderCalls >= 2 && threeNaNs === 0 && exited3d && game.mode3D === false,
+    `3D Blender WebGL mode rendered ${threeRenderCalls} frames (Day/Night/DuelCam/Combat/VFX) with 0 NaNs and toggled cleanly back to 2.5D`
+  );
+}
+
 log(`\n=== SMOKE SUITE: ${passed} passed, ${failed} failed ===`);
 if (failed > 0) {
   if (isNode) process.exit(1);

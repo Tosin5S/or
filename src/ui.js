@@ -2,6 +2,7 @@ import {
     WORLD_W, WORLD_H, CONTINENTS, AGE_EPOCHS, FIGHTING_STYLES,
     wrapX, wrapDX, wrappedDist
 } from './constants.js';
+import { Three3DWorldRenderer } from './renderer3d.js';
 
 const ALL_MODAL_PANELS = [
     'economyPanel',
@@ -269,6 +270,8 @@ export const uiMethods = {
             this.keysDown.add(k);
             if (k === 'h') this.focusHeroT101s();
             else if (k === 'p') this.togglePause();
+            else if (k === 'v') this.toggle3DMode();
+            else if (k === 'c' && this.mode3D) this.toggle3DDuelPreset();
             else if (k === 'g') this.toggleGlobeMode();
             else if (k === 'f') this.toggleCameraFollow();
             else if (k === 'l') this.toggleBoxSelectMode();
@@ -897,8 +900,49 @@ export const uiMethods = {
         if (el) el.textContent = tilts[this.cam.tiltMode].label;
     },
 
+    async toggle3DMode(opts = {}) {
+        if (this.mode3D) {
+            this.mode3D = false;
+            if (this._renderer3d) this._renderer3d.setActive(false);
+            this.showBanner('📐', 'Switched back to 2.5D HD-2D Isometric View');
+            return false;
+        }
+        this.globeMode = false;
+        if (!this._renderer3d) {
+            this._renderer3d = new Three3DWorldRenderer(this, opts);
+        }
+        const ok = await this._renderer3d.init();
+        if (!ok) {
+            this.mode3D = false;
+            this.showBanner('⚠️', '3D WebGL Mode requires a browser with WebGL & internet access for Three.js.');
+            return false;
+        }
+        this.mode3D = true;
+        this._renderer3d.setActive(true);
+        this.updateZoomHUD();
+        this.showBanner('🧊', 'Real-Time 3D Blender Mode Active! Right-Drag or Q/E to orbit, R/T to tilt, C for 3D Duel Cam.');
+        return true;
+    },
+
+    toggle3DDuelPreset() {
+        if (!this.mode3D || !this._renderer3d) return;
+        const focus = (typeof this.getRingBearer === 'function' ? this.getRingBearer() : null)
+            || this.villagers.find(v => v.isT101s)
+            || this.getSelectedUnit();
+        if (focus) {
+            this.selectedIds = [focus.id];
+            this.cam.targetX = focus.x;
+            this.cam.targetY = focus.y;
+            this.updateInspector();
+        }
+        this._renderer3d.toggleDuelCameraPreset();
+    },
+
     toggleGlobeMode() {
         this.globeMode = !this.globeMode;
+        if (this._renderer3d) {
+            this._renderer3d.setActive(!this.globeMode && Boolean(this.mode3D));
+        }
         this.updateZoomHUD();
     },
 
@@ -914,6 +958,10 @@ export const uiMethods = {
                 this.cam.targetY = focus.y;
                 this.updateInspector();
             }
+        }
+        if (this.mode3D && this._renderer3d) {
+            this._renderer3d.duelPreset = !this.duelCamActive;
+            this._renderer3d.toggleDuelCameraPreset();
         }
         this.updateZoomHUD();
     },

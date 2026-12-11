@@ -25,12 +25,13 @@ The game runtime ([src/blender_assets.js](../../src/blender_assets.js)) automati
    ./tools/blender/bake_all.sh --hq
    ```
 
-4. **Bake a single category while iterating on combat or architecture:**
+4. **Bake a single category while iterating on combat, architecture, or real-time 3D `.glb` models:**
    ```bash
    ./tools/blender/bake_all.sh --fast --only units
    ./tools/blender/bake_all.sh --fast --only bosses
    ./tools/blender/bake_all.sh --fast --only buildings
    ./tools/blender/bake_all.sh --fast --only terrain
+   ./tools/blender/bake_all.sh --only glb          # Export all 21 real-time 3D GLB models (~2 sec, zero numpy!)
    ```
 
 ---
