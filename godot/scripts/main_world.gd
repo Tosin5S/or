@@ -20,13 +20,24 @@ var units: Array[Unit25D] = []
 var selected_units: Array[Unit25D] = []
 var hero_unit: Unit25D = null
 var trees: Array[Dictionary] = []
+var banners: Array[Dictionary] = []
+var grass_tufts: Array[Dictionary] = []
+var ice_patches: Array[Dictionary] = []
+var skid_marks: Array[Dictionary] = []
+var afterimages: Array[Dictionary] = []
+var rubble_bodies: Array[RigidBody2D] = []
 var projectiles: Array[Dictionary] = []
 var vfx_bursts: Array[Dictionary] = []
 var order_pings: Array[Dictionary] = []
 var war_galley: Sprite2D = null
+var _weather_particles: GPUParticles2D = null
 
 var lighting_mode: int = 0 # 0=Noon, 1=Golden Sunset, 2=Starlit Night, 3=Blood Moon
+var weather_mode: int = 0 # 0=Clear, 1=Rainstorm, 2=Frost Blizzard
 var paused: bool = false
+var _slowmo_end_msec: int = 0
+
+const WEATHER_NAMES := ["Clear", "Rainstorm", "Frost Blizzard"]
 
 var _lasso_active: bool = false
 var _lasso_start: Vector2 = Vector2.ZERO
@@ -44,11 +55,14 @@ func _ready() -> void:
 	entities_layer.process_mode = Node.PROCESS_MODE_PAUSABLE
 	vfx_layer.process_mode = Node.PROCESS_MODE_PAUSABLE
 	entities_layer.y_sort_enabled = true
+	sun_light.shadow_enabled = true
 	_build_terrain_and_river()
 	_build_city_buildings()
 	_build_forest_and_ores()
+	_build_parted_grass_and_weather()
 	_spawn_initial_armies()
 	_apply_lighting_mode()
+	_apply_weather_mode()
 	if is_instance_valid(hero_unit):
 		camera.global_position = hero_unit.global_position
 		_select_single(hero_unit)
@@ -164,16 +178,38 @@ func _build_city_buildings() -> void:
 		sp.material = mat
 		holder.add_child(sp)
 
-		# Flickering HD-2D PointLight2D illuminating Blender normal maps on Citadels, Forges & Towers
+		# Real-Time 2D Shadow Caster (LightOccluder2D) for HD-2D Night Torch & Sun Shadows!
+		var occ := LightOccluder2D.new()
+		var poly := OccluderPolygon2D.new()
+		poly.polygon = PackedVector2Array([
+			Vector2(-24, -10), Vector2(24, -10),
+			Vector2(28, 12), Vector2(-28, 12)
+		])
+		occ.occluder = poly
+		holder.add_child(occ)
+
+		# Flickering Shadow-Casting HD-2D PointLight2D illuminating Blender normal maps
 		if s[3]:
 			var pl := PointLight2D.new()
 			pl.texture = BlenderAssets.make_radial_light_texture(256)
 			pl.position = Vector2(0, -34)
-			pl.texture_scale = 2.0
+			pl.texture_scale = 2.15
 			pl.color = Color(1.0, 0.62, 0.24) if s[0] != "shrine" else Color(1.0, 0.85, 0.28)
-			pl.energy = 1.25
+			pl.energy = 1.3
 			pl.height = 56.0
+			pl.shadow_enabled = true
+			pl.shadow_filter = PointLight2D.SHADOW_FILTER_PCF5
 			holder.add_child(pl)
+
+		# Attach Live 4-Node Verlet Banner to Citadels, Towers, Gatehouses & Barracks
+		if s[0] in ["town_center", "tower", "gatehouse", "barracks"]:
+			var pole_top: Vector2 = s[1] + Vector2(14, -74 if s[0] == "town_center" else -62)
+			var bnodes: Array[Vector2] = []
+			var bprev: Array[Vector2] = []
+			for bi in range(4):
+				bnodes.append(pole_top + Vector2(bi * 8.0, 0.0))
+				bprev.append(pole_top + Vector2(bi * 8.0, 0.0))
+			banners.append({"anchor": pole_top, "nodes": bnodes, "prev": bprev, "color": s[2]})
 
 		entities_layer.add_child(holder)
 
@@ -202,6 +238,11 @@ func _build_forest_and_ores() -> void:
 		tmat.shader = TREE_SWAY_SHADER
 		tmat.set_shader_parameter("phase_seed", float(i) * 1.13)
 		sp.material = tmat
+		var tocc := LightOccluder2D.new()
+		var tpoly := OccluderPolygon2D.new()
+		tpoly.polygon = PackedVector2Array([Vector2(-7, -4), Vector2(7, -4), Vector2(7, 6), Vector2(-7, 6)])
+		tocc.occluder = tpoly
+		sp.add_child(tocc)
 		entities_layer.add_child(sp)
 		trees.append({"node": sp, "mat": tmat, "angle": 0.0, "vel": 0.0})
 
@@ -215,10 +256,45 @@ func _build_forest_and_ores() -> void:
 		osp.scale = Vector2(0.45, 0.45)
 		entities_layer.add_child(osp)
 
-func _spawn_unit(u_name: String, arch: String, pos: Vector2, enemy: bool, boss: bool = false, b_key: String = "") -> Unit25D:
+func _build_parted_grass_and_weather() -> void:
+	# Interactive parting grass & golden wheat tufts across the battlefield
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026
+	for i in range(95):
+		var gx := rng.randf_range(-780.0, 780.0)
+		var gy := rng.randf_range(35.0, 420.0) if i % 4 != 0 else rng.randf_range(-380.0, -205.0)
+		grass_tufts.append({
+			"pos": Vector2(gx, gy),
+			"bend": 0.0,
+			"vel": 0.0,
+			"is_crop": absf(gx) < 260.0 and gy > 120.0,
+		})
+
+	# GPU-Accelerated Rainstorm / Frost Blizzard Particle System
+	_weather_particles = GPUParticles2D.new()
+	_weather_particles.amount = 360
+	_weather_particles.lifetime = 1.4
+	_weather_particles.preprocess = 1.0
+	_weather_particles.emitting = false
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(820.0, 460.0, 0.0)
+	pmat.direction = Vector3(-0.35, 1.0, 0.0)
+	pmat.spread = 8.0
+	pmat.initial_velocity_min = 380.0
+	pmat.initial_velocity_max = 520.0
+	pmat.gravity = Vector3(0.0, 120.0, 0.0)
+	pmat.scale_min = 2.0
+	pmat.scale_max = 4.0
+	pmat.color = Color(0.72, 0.88, 1.0, 0.65)
+	_weather_particles.process_material = pmat
+	vfx_layer.add_child(_weather_particles)
+
+func _spawn_unit(u_name: String, arch: String, pos: Vector2, enemy: bool, boss: bool = false, b_key: String = "", mount: String = "") -> Unit25D:
 	var u: Unit25D = UNIT_SCRIPT.new()
 	u.unit_name = u_name
 	u.archetype = arch
+	u.mount_type = mount
 	u.is_enemy = enemy
 	u.is_boss = boss
 	u.boss_key = b_key
@@ -245,6 +321,9 @@ func _spawn_unit(u_name: String, arch: String, pos: Vector2, enemy: bool, boss: 
 		u.attack_damage = 30.0
 		u.move_speed = 142.0
 		u.attack_range = 175.0
+	if not mount.is_empty():
+		u.move_speed *= 1.32
+		u.max_hp += 110.0
 
 	u.setup(self)
 	u.died.connect(_on_unit_died)
@@ -254,10 +333,10 @@ func _spawn_unit(u_name: String, arch: String, pos: Vector2, enemy: bool, boss: 
 
 func _spawn_initial_armies() -> void:
 	hero_unit = _spawn_unit("Hero t101s", "hero_t101s", Vector2(0, 220), false)
-	_spawn_unit("Royal Vanguard", "warrior", Vector2(-65, 235), false)
-	_spawn_unit("Shieldbearer", "warrior", Vector2(65, 235), false)
-	_spawn_unit("Elven Ranger", "archer", Vector2(-110, 265), false)
-	_spawn_unit("Longbowman", "archer", Vector2(110, 265), false)
+	_spawn_unit("Royal Vanguard", "warrior", Vector2(-65, 235), false, false, "", "warhorse")
+	_spawn_unit("Sky-Drake Knight", "warrior", Vector2(75, 225), false, false, "", "drake")
+	_spawn_unit("Elven Ranger", "archer", Vector2(-115, 265), false)
+	_spawn_unit("Longbowman", "archer", Vector2(115, 265), false)
 	_spawn_unit("Agni Striker", "fire_bender", Vector2(-45, 275), false)
 	_spawn_unit("Tide Mystic", "mystic_bender", Vector2(45, 275), false)
 
@@ -287,8 +366,124 @@ func _on_unit_died(u: Unit25D, _killer: Unit25D) -> void:
 	if u.is_boss:
 		trigger_combat_shake(14.0, Vector2.DOWN, 0.06)
 		spawn_vfx_burst("meteor_impact", u.global_position, 2.2)
+		spawn_physics_rubble(u.global_position, 10, "stone")
+		spawn_gpu_sparks(u.global_position, Color(1.0, 0.55, 0.14), 28)
 		impulse_trees_radial(u.global_position, 260.0, 2.5)
 	_update_hud()
+
+func spawn_gpu_sparks(world_pos: Vector2, col: Color, count: int = 18) -> void:
+	var gp := GPUParticles2D.new()
+	gp.position = world_pos
+	gp.amount = count
+	gp.one_shot = true
+	gp.explosiveness = 0.92
+	gp.lifetime = 0.45
+	var pmat := ParticleProcessMaterial.new()
+	pmat.direction = Vector3(0.0, -1.0, 0.0)
+	pmat.spread = 180.0
+	pmat.initial_velocity_min = 95.0
+	pmat.initial_velocity_max = 260.0
+	pmat.gravity = Vector3(0.0, 320.0, 0.0)
+	pmat.scale_min = 2.5
+	pmat.scale_max = 5.0
+	pmat.color = col
+	gp.process_material = pmat
+	vfx_layer.add_child(gp)
+	gp.emitting = true
+	get_tree().create_timer(0.65).timeout.connect(func(): if is_instance_valid(gp): gp.queue_free())
+
+func spawn_physics_rubble(world_pos: Vector2, count: int = 8, kind: String = "stone") -> void:
+	# Actual Godot RigidBody2D bouncing masonry blocks / timber / iron splinters!
+	for i in range(count):
+		while rubble_bodies.size() >= 48:
+			var old: RigidBody2D = rubble_bodies.pop_front()
+			if is_instance_valid(old):
+				old.queue_free()
+		var rb := RigidBody2D.new()
+		rb.position = world_pos + Vector2(randf_range(-14.0, 14.0), randf_range(-10.0, 10.0))
+		rb.collision_layer = 2
+		rb.collision_mask = 2
+		rb.gravity_scale = 0.0
+		rb.linear_damp = 2.6
+		rb.angular_damp = 2.2
+		var pmat := PhysicsMaterial.new()
+		pmat.bounce = 0.52
+		pmat.friction = 0.45
+		rb.physics_material_override = pmat
+
+		var cs := CollisionShape2D.new()
+		var rect_shape := RectangleShape2D.new()
+		var sz := Vector2(randf_range(7.0, 13.0), randf_range(5.0, 10.0))
+		rect_shape.size = sz
+		cs.shape = rect_shape
+		rb.add_child(cs)
+
+		var vis := Polygon2D.new()
+		var hw := sz.x * 0.5
+		var hh := sz.y * 0.5
+		vis.polygon = PackedVector2Array([Vector2(-hw, -hh), Vector2(hw, -hh), Vector2(hw, hh), Vector2(-hw, hh)])
+		vis.color = Color(0.88, 0.72, 0.25) if kind == "shield" else (Color(0.48, 0.30, 0.14) if kind == "timber" else Color(0.48, 0.45, 0.42))
+		rb.add_child(vis)
+
+		entities_layer.add_child(rb)
+		var ang := randf() * TAU
+		rb.apply_central_impulse(Vector2.from_angle(ang) * randf_range(120.0, 290.0))
+		rb.apply_torque_impulse(randf_range(-420.0, 420.0))
+		rubble_bodies.append(rb)
+
+func trigger_sword_clash(attacker: Unit25D, defender: Unit25D) -> void:
+	# Anime Sword-Lock Parry with 0.22x Slow-Mo Time Dilation + GPU Sparks + RigidBody2D Splinters!
+	var mid := (attacker.global_position + defender.global_position) * 0.5
+	Engine.time_scale = 0.22
+	_slowmo_end_msec = Time.get_ticks_msec() + 185
+	var sep := (defender.global_position - attacker.global_position).normalized()
+	if sep.length() < 0.1:
+		sep = Vector2.RIGHT
+	attacker.knock_vel -= sep * 155.0
+	defender.knock_vel += sep * 155.0
+	attacker.hit_stop_timer = maxf(attacker.hit_stop_timer, 0.04)
+	defender.hit_stop_timer = maxf(defender.hit_stop_timer, 0.04)
+	spawn_vfx_burst("shield_shatter", mid + Vector2(0, -14), 1.35)
+	spawn_gpu_sparks(mid + Vector2(0, -16), Color(1.0, 0.92, 0.35), 26)
+	spawn_physics_rubble(mid, 5, "shield")
+	trigger_combat_shake(10.0, sep, 0.055)
+	impulse_trees_radial(mid, 200.0, 2.0)
+
+func spawn_afterimage(world_pos: Vector2, col: Color, rot: float = 0.0) -> void:
+	if afterimages.size() >= 40:
+		afterimages.pop_front()
+	afterimages.append({"pos": world_pos, "color": col, "rot": rot, "t": 0.0, "duration": 0.28})
+
+func spawn_skid_mark(p1: Vector2, p2: Vector2, on_ice: bool = false) -> void:
+	if skid_marks.size() >= 60:
+		skid_marks.pop_front()
+	skid_marks.append({
+		"p1": p1,
+		"p2": p2,
+		"color": Color(0.86, 0.95, 1.0, 0.72) if on_ice else Color(0.36, 0.26, 0.18, 0.55),
+		"t": 0.0,
+		"duration": 3.5,
+	})
+
+func spawn_ice_patch(world_pos: Vector2, radius: float = 68.0) -> void:
+	if ice_patches.size() >= 18:
+		ice_patches.pop_front()
+	ice_patches.append({"pos": world_pos, "radius": radius, "t": 0.0, "duration": 18.0})
+
+func is_on_ice(world_pos: Vector2) -> bool:
+	for ip in ice_patches:
+		if world_pos.distance_to(ip["pos"]) <= float(ip["radius"]):
+			return true
+	return false
+
+func check_domino_bowling(flying_unit: Unit25D) -> void:
+	for other in units:
+		if not is_instance_valid(other) or other == flying_unit or other.hp <= 0.0 or other._domino_cd > 0.0:
+			continue
+		if other.global_position.distance_to(flying_unit.global_position) < 28.0:
+			other._domino_cd = 0.7
+			other.apply_damage(18.0, flying_unit.global_position, 195.0, flying_unit)
+			spawn_gpu_sparks(other.global_position, Color(0.95, 0.85, 0.65), 10)
 
 func find_nearest_enemy(seeker: Unit25D, max_dist: float) -> Unit25D:
 	var best: Unit25D = null
@@ -339,6 +534,25 @@ func impulse_trees_radial(center: Vector2, radius: float, strength: float) -> vo
 			var falloff := 1.0 - dist / radius
 			var sign_x := 1.0 if diff.x >= 0.0 else -1.0
 			tr["vel"] += sign_x * strength * falloff * 3.2
+	# Whip every nearby Hero/Bender/Archer Verlet cape & Citadel banner outward radially!
+	for u in units:
+		if is_instance_valid(u):
+			var d := u.global_position - center
+			if d.length() < radius * 1.25:
+				var f := 1.0 - d.length() / (radius * 1.25)
+				u.impulse_cloak(d.normalized() * strength * f * 18.0)
+	for bn in banners:
+		var d: Vector2 = bn["anchor"] - center
+		if d.length() < radius * 1.3:
+			var f := 1.0 - d.length() / (radius * 1.3)
+			var bnodes: Array = bn["nodes"]
+			for bi in range(1, bnodes.size()):
+				bnodes[bi] += d.normalized() * strength * f * 18.0 * (float(bi) / 4.0)
+	for gt in grass_tufts:
+		var d: Vector2 = gt["pos"] - center
+		if d.length() < radius:
+			var f := 1.0 - d.length() / radius
+			gt["vel"] += (1.0 if d.x >= 0.0 else -1.0) * strength * f * 5.0
 
 func trigger_combat_shake(amount: float, dir: Vector2, zoom_punch: float = 0.0) -> void:
 	if is_instance_valid(camera) and camera.has_method("add_directional_shake"):
@@ -346,6 +560,8 @@ func trigger_combat_shake(amount: float, dir: Vector2, zoom_punch: float = 0.0) 
 
 func resolve_boss_slam(boss: Unit25D, radius: float) -> void:
 	spawn_vfx_burst("fire_burst", boss.global_position, 2.0)
+	spawn_physics_rubble(boss.global_position, 8, "stone")
+	spawn_gpu_sparks(boss.global_position, Color(1.0, 0.48, 0.14), 22)
 	trigger_combat_shake(12.0, Vector2.DOWN, 0.05)
 	impulse_trees_radial(boss.global_position, 240.0, 2.4)
 	for u in units.duplicate():
@@ -359,6 +575,8 @@ func trigger_one_ring_dominion() -> void:
 	if caster == null:
 		return
 	spawn_vfx_burst("ring_shockwave", caster.global_position, 2.6)
+	spawn_gpu_sparks(caster.global_position, Color(1.0, 0.84, 0.20), 30)
+	spawn_physics_rubble(caster.global_position, 6, "stone")
 	trigger_combat_shake(13.0, Vector2.UP, 0.055)
 	impulse_trees_radial(caster.global_position, 290.0, 2.8)
 	for u in units.duplicate():
@@ -370,11 +588,67 @@ func trigger_meteor_drop() -> void:
 	if is_instance_valid(hero_unit) and hero_unit.global_position.distance_to(target_pos) > 900.0:
 		target_pos = hero_unit.global_position + Vector2(120, -40)
 	spawn_vfx_burst("meteor_impact", target_pos, 2.5)
+	spawn_physics_rubble(target_pos, 10, "stone")
+	spawn_gpu_sparks(target_pos, Color(1.0, 0.42, 0.08), 32)
 	trigger_combat_shake(15.0, Vector2.DOWN, 0.065)
 	impulse_trees_radial(target_pos, 280.0, 3.0)
 	for u in units.duplicate():
 		if is_instance_valid(u) and u.is_enemy and u.global_position.distance_to(target_pos) < 190.0:
 			u.apply_damage(220.0, target_pos, 320.0, hero_unit)
+
+func trigger_earth_pillar() -> void:
+	var target_pos := get_global_mouse_position()
+	if is_instance_valid(hero_unit) and hero_unit.global_position.distance_to(target_pos) > 900.0:
+		target_pos = hero_unit.global_position + Vector2(110, 0)
+	spawn_vfx_burst("earth_pillar", target_pos, 2.2)
+	spawn_physics_rubble(target_pos, 9, "stone")
+	spawn_gpu_sparks(target_pos, Color(0.86, 0.64, 0.36), 20)
+	trigger_combat_shake(11.0, Vector2.UP, 0.042)
+	impulse_trees_radial(target_pos, 220.0, 2.4)
+	for u in units.duplicate():
+		if is_instance_valid(u) and u.is_enemy and u.global_position.distance_to(target_pos) < 155.0:
+			u.apply_damage(115.0, target_pos, 290.0, hero_unit)
+
+func trigger_tsunami_ice() -> void:
+	var target_pos := get_global_mouse_position()
+	if is_instance_valid(hero_unit) and hero_unit.global_position.distance_to(target_pos) > 900.0:
+		target_pos = hero_unit.global_position + Vector2(110, 0)
+	spawn_vfx_burst("tsunami_wave", target_pos, 2.3)
+	spawn_ice_patch(target_pos, 82.0)
+	spawn_gpu_sparks(target_pos, Color(0.45, 0.88, 1.0), 24)
+	trigger_combat_shake(8.5, Vector2.RIGHT, 0.03)
+	impulse_trees_radial(target_pos, 240.0, 2.2)
+	for u in units.duplicate():
+		if is_instance_valid(u) and u.is_enemy and u.global_position.distance_to(target_pos) < 165.0:
+			u.apply_damage(95.0, target_pos, 245.0, hero_unit)
+
+func cycle_weather_mode() -> void:
+	weather_mode = (weather_mode + 1) % WEATHER_NAMES.size()
+	_apply_weather_mode()
+	_update_hud()
+
+func _apply_weather_mode() -> void:
+	if _weather_particles == null:
+		return
+	var pmat: ParticleProcessMaterial = _weather_particles.process_material
+	if weather_mode == 0:
+		_weather_particles.emitting = false
+	elif weather_mode == 1:
+		_weather_particles.emitting = true
+		pmat.initial_velocity_min = 420.0
+		pmat.initial_velocity_max = 580.0
+		pmat.color = Color(0.68, 0.86, 1.0, 0.68)
+		pmat.scale_min = 2.0
+		pmat.scale_max = 3.5
+	else:
+		_weather_particles.emitting = true
+		pmat.initial_velocity_min = 65.0
+		pmat.initial_velocity_max = 125.0
+		pmat.color = Color(0.92, 0.97, 1.0, 0.88)
+		pmat.scale_min = 3.0
+		pmat.scale_max = 5.5
+		if is_instance_valid(hero_unit):
+			spawn_ice_patch(hero_unit.global_position + Vector2(0, -80), 92.0)
 
 func cycle_lighting_mode() -> void:
 	lighting_mode = (lighting_mode + 1) % LIGHTING_PRESETS.size()
@@ -416,6 +690,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		trigger_one_ring_dominion()
 	elif event.is_action_pressed("power_meteor"):
 		trigger_meteor_drop()
+	elif event.is_action_pressed("power_earth"):
+		trigger_earth_pillar()
+	elif event.is_action_pressed("power_tsunami"):
+		trigger_tsunami_ice()
+	elif event.is_action_pressed("cycle_weather"):
+		cycle_weather_mode()
 	elif event.is_action_pressed("toggle_pause"):
 		toggle_pause()
 
@@ -487,10 +767,58 @@ func _issue_right_click_command(world_pos: Vector2) -> void:
 	})
 
 func _process(delta: float) -> void:
+	# Recover smoothly from Sword-Clash slow-motion time dilation via wall clock
+	if _slowmo_end_msec > 0 and Time.get_ticks_msec() >= _slowmo_end_msec:
+		Engine.time_scale = 1.0
+		_slowmo_end_msec = 0
+
+	if _weather_particles != null and is_instance_valid(camera):
+		_weather_particles.global_position = camera.global_position + Vector2(0, -240)
+
 	if paused:
 		queue_redraw()
 		return
 	var dt := minf(0.05, delta)
+	var t_sec := Time.get_ticks_msec() * 0.001
+
+	# Step Live 4-Node Verlet Citadel & Tower Banners
+	var wind_x := 46.0 if weather_mode > 0 else 28.0
+	for bn in banners:
+		var bnodes: Array = bn["nodes"]
+		var bprev: Array = bn["prev"]
+		var anc: Vector2 = bn["anchor"]
+		bnodes[0] = anc
+		var gust := Vector2(wind_x + sin(t_sec * 4.5 + anc.x * 0.04) * 18.0, 6.0 + cos(t_sec * 7.2 + anc.x * 0.05) * 8.0)
+		for bi in range(1, bnodes.size()):
+			var cur: Vector2 = bnodes[bi]
+			var prv: Vector2 = bprev[bi]
+			bprev[bi] = cur
+			bnodes[bi] = cur + (cur - prv) * 0.84 + gust * dt
+		for _it in range(2):
+			bnodes[0] = anc
+			for bi in range(bnodes.size() - 1):
+				var d: Vector2 = bnodes[bi + 1] - bnodes[bi]
+				var dist := maxf(0.001, d.length())
+				bnodes[bi + 1] -= d * ((dist - 8.0) / dist) * (1.0 if bi == 0 else 0.72)
+
+	# Step Interactive Parted Grass & Wheat Tufts
+	for gt in grass_tufts:
+		var gpos: Vector2 = gt["pos"]
+		var torque := sin(t_sec * 2.8 + gpos.x * 0.03) * (0.35 if weather_mode > 0 else 0.16)
+		for u in units:
+			if is_instance_valid(u) and u.z_height < 12.0:
+				var d := gpos - u.global_position
+				if d.length() < 34.0:
+					torque += (1.0 if d.x >= 0.0 else -1.0) * (1.0 - d.length() / 34.0) * 4.0
+		var acc := -42.0 * float(gt["bend"]) - 6.5 * float(gt["vel"]) + torque * 10.0
+		gt["vel"] = float(gt["vel"]) + acc * dt
+		gt["bend"] = clampf(float(gt["bend"]) + float(gt["vel"]) * dt, -0.85, 0.85)
+
+	for arr in [ice_patches, skid_marks, afterimages]:
+		for i in range(arr.size() - 1, -1, -1):
+			arr[i]["t"] = float(arr[i]["t"]) + dt
+			if float(arr[i]["t"]) >= float(arr[i]["duration"]):
+				arr.remove_at(i)
 
 	# Patrol War Galley along the river
 	if is_instance_valid(war_galley):
@@ -552,6 +880,53 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 func _draw() -> void:
+	# Draw Low-Friction Translucent Ice Patches
+	for ip in ice_patches:
+		var a := clampf(1.0 - float(ip["t"]) / float(ip["duration"]), 0.0, 1.0)
+		var r := float(ip["radius"])
+		var p: Vector2 = ip["pos"]
+		draw_set_transform(p, 0.0, Vector2(1.0, 0.48))
+		draw_circle(Vector2.ZERO, r, Color(0.72, 0.90, 1.0, 0.38 * a))
+		draw_arc(Vector2.ZERO, r, 0.0, TAU, 32, Color(0.94, 0.98, 1.0, 0.82 * a), 2.2)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	# Draw Ground-Bounce & Ice Skid Marks
+	for sk in skid_marks:
+		var a := clampf(1.0 - float(sk["t"]) / float(sk["duration"]), 0.0, 1.0)
+		var c: Color = sk["color"]
+		c.a *= a
+		draw_line(sk["p1"], sk["p2"], c, 3.2)
+
+	# Draw Interactive Parted Grass & Crop Waves
+	for gt in grass_tufts:
+		var gp: Vector2 = gt["pos"]
+		var b: float = gt["bend"]
+		var col := Color(0.86, 0.72, 0.28, 0.78) if gt["is_crop"] else Color(0.30, 0.62, 0.24, 0.68)
+		for k in range(-1, 2):
+			var base_p := gp + Vector2(k * 4.5, 0.0)
+			var tip_p := base_p + Vector2(b * 14.0, -11.0 if gt["is_crop"] else -8.0)
+			draw_line(base_p, tip_p, col, 1.8)
+
+	# Draw Dash & Combo-Finisher Afterimage Silhouettes
+	for gh in afterimages:
+		var a := clampf(1.0 - float(gh["t"]) / float(gh["duration"]), 0.0, 1.0) * 0.48
+		var c: Color = gh["color"]
+		c.a = a
+		draw_circle(gh["pos"] + Vector2(0, -18), 9.0, c)
+		draw_circle(gh["pos"] + Vector2(0, -32), 5.5, c)
+
+	# Draw Live 4-Node Verlet Citadel & Tower Banners
+	for bn in banners:
+		var bnodes: Array = bn["nodes"]
+		var anc: Vector2 = bn["anchor"]
+		draw_line(anc + Vector2(0, 18), anc, Color(0.45, 0.42, 0.38), 2.0)
+		var pts := PackedVector2Array()
+		for bi in range(bnodes.size()):
+			pts.append(bnodes[bi])
+		for bi in range(bnodes.size() - 1, -1, -1):
+			pts.append(bnodes[bi] + Vector2(0, 8.0 * (1.0 - bi * 0.16)))
+		draw_colored_polygon(pts, bn["color"])
+
 	# Draw active parabolic arrows & elemental blasts
 	for p in projectiles:
 		var col: Color = p["color"]
@@ -582,4 +957,5 @@ func _update_hud() -> void:
 				else:
 					friendly += 1
 		var mode_name: String = LIGHTING_PRESETS[lighting_mode]["name"]
-		hud.refresh(friendly, hostile, selected_units.size(), mode_name, paused)
+		var w_name: String = WEATHER_NAMES[weather_mode]
+		hud.refresh(friendly, hostile, selected_units.size(), mode_name, paused, w_name)

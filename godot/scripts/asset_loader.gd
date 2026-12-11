@@ -110,6 +110,20 @@ func get_boss_pack(boss_key: String) -> Dictionary:
 		"directions": spec.get("directions", DIRECTIONS),
 	}
 
+func get_mount_pack(mount_key: String) -> Dictionary:
+	var mounts: Dictionary = manifest.get("mounts", {})
+	if not mounts.has(mount_key):
+		return {}
+	var spec: Dictionary = mounts[mount_key]
+	return {
+		"canvas_tex": get_hd2d_canvas_texture(spec.get("file", ""), spec.get("normal", "")),
+		"cell_w": int(spec.get("cellWidth", 160)),
+		"cell_h": int(spec.get("cellHeight", 160)),
+		"frames": int(spec.get("frames", 6)),
+		"fps": float(spec.get("fps", 10.0)),
+		"directions": spec.get("directions", DIRECTIONS),
+	}
+
 func get_building_pack(bldg_key: String) -> Dictionary:
 	var bldgs: Dictionary = manifest.get("buildings", {})
 	if not bldgs.has(bldg_key):

@@ -6,6 +6,7 @@ signal died(unit: Unit25D, killer: Unit25D)
 
 @export var unit_name: String = "Warrior"
 @export var archetype: String = "warrior" # hero_t101s | warrior | archer | fire_bender | mystic_bender
+@export var mount_type: String = "" # "" | "warhorse" | "drake"
 @export var is_enemy: bool = false
 @export var is_boss: bool = false
 @export var boss_key: String = "magma_behemoth"
@@ -40,9 +41,19 @@ var _anim_state: String = "idle"
 var _state_time: float = 0.0
 var _squash: Vector2 = Vector2.ONE
 var _lean_angle: float = 0.0
+var _tumble_angle: float = 0.0
+var _tumble_vel: float = 0.0
 var _slash_angle: float = 0.0
 var _slash_alpha: float = 0.0
+var _clash_cd: float = 0.0
+var _domino_cd: float = 0.0
+var _afterimage_cd: float = 0.0
+var _on_ice: bool = false
+var _cloak_nodes: Array[Vector2] = []
+var _cloak_prev: Array[Vector2] = []
 
+var _mount_sprite: Sprite2D = null
+var _mount_pack: Dictionary = {}
 var _sprite: Sprite2D
 var _shader_mat: ShaderMaterial
 var _pack: Dictionary = {}
@@ -58,10 +69,22 @@ func setup(world_ref: Node) -> void:
 
 func _ready() -> void:
 	hp = max_hp
+	if not mount_type.is_empty():
+		_mount_sprite = Sprite2D.new()
+		_mount_sprite.centered = true
+		_mount_sprite.region_enabled = true
+		add_child(_mount_sprite)
 	_sprite = Sprite2D.new()
 	_sprite.centered = true
 	_sprite.region_enabled = true
 	add_child(_sprite)
+
+	# Initialize 4-node Verlet Cape / Archer Scarf in world coordinates
+	if archetype == "hero_t101s" or archetype == "fire_bender" or archetype == "mystic_bender" or archetype == "archer":
+		for i in range(4):
+			var p := global_position + Vector2(-i * 6.0, 0.0)
+			_cloak_nodes.append(p)
+			_cloak_prev.append(p)
 
 	var col := CollisionShape2D.new()
 	var shape := CircleShape2D.new()
@@ -80,6 +103,8 @@ func _ready() -> void:
 		_aura_light.color = Color(1.0, 0.82, 0.25) if archetype == "hero_t101s" else Color(1.0, 0.45, 0.12)
 		_aura_light.energy = 1.35
 		_aura_light.height = 42.0
+		_aura_light.shadow_enabled = true
+		_aura_light.shadow_filter = PointLight2D.SHADOW_FILTER_PCF5
 		add_child(_aura_light)
 
 func _load_blender_visuals() -> void:
@@ -95,6 +120,13 @@ func _load_blender_visuals() -> void:
 			_shader_mat.set_shader_parameter("outline_px", 1.3)
 			_sprite.material = _shader_mat
 		return
+
+	if not mount_type.is_empty() and _mount_sprite != null:
+		_mount_pack = BlenderAssets.get_mount_pack(mount_type)
+		if not _mount_pack.is_empty() and _mount_pack.get("canvas_tex") != null:
+			_mount_sprite.texture = _mount_pack["canvas_tex"]
+			_mount_sprite.scale = Vector2(0.66, 0.66) if mount_type == "drake" else Vector2(0.56, 0.56)
+			_mount_sprite.offset = Vector2(0, -48)
 
 	_pack = BlenderAssets.get_archetype_pack(archetype)
 	if not _pack.is_empty() and _pack.get("canvas_tex") != null:
@@ -136,7 +168,8 @@ func apply_damage(amount: float, from_pos: Vector2, kb_force: float = 160.0, att
 	var mass := 5.5 if is_boss else (2.4 if archetype == "hero_t101s" else 1.0)
 	knock_vel += push_dir.normalized() * (kb_force / mass)
 	if kb_force >= 150.0 and not is_boss:
-		vz = maxf(vz, minf(220.0, kb_force * 0.55))
+		vz = maxf(vz, minf(240.0, kb_force * 0.62))
+		_tumble_vel = (1.0 if push_dir.x >= 0.0 else -1.0) * 10.5
 	if kb_force >= 180.0:
 		hit_stop_timer = maxf(hit_stop_timer, 0.05)
 	if hp <= 0.0:
@@ -169,18 +202,32 @@ func _physics_process(delta: float) -> void:
 		windup_timer = maxf(0.0, windup_timer - dt)
 	if attack_cd > 0.0:
 		attack_cd = maxf(0.0, attack_cd - dt)
+	if _clash_cd > 0.0:
+		_clash_cd = maxf(0.0, _clash_cd - dt)
+	if _domino_cd > 0.0:
+		_domino_cd = maxf(0.0, _domino_cd - dt)
 	if _slash_alpha > 0.0:
 		_slash_alpha = maxf(0.0, _slash_alpha - dt * 3.8)
 
-	# 2.5D Vertical jump/knockup gravity + landing squash
+	# 2.5D Vertical jump/knockup gravity + airborne tumble spin + ground-bounce skid
 	if z_height > 0.0 or vz != 0.0:
 		vz -= 540.0 * dt
 		z_height += vz * dt
+		if absf(_tumble_vel) > 0.1:
+			_tumble_angle += _tumble_vel * dt
 		if z_height <= 0.0:
 			z_height = 0.0
 			if vz < -70.0:
-				_squash = Vector2(1.22, 0.78)
-			vz = 0.0
+				_squash = Vector2(1.24, 0.76)
+			if vz < -110.0:
+				vz = absf(vz) * 0.34
+				if _world != null and _world.has_method("spawn_skid_mark") and knock_vel.length() > 45.0:
+					_world.spawn_skid_mark(global_position, global_position - knock_vel.normalized() * 24.0, _on_ice)
+			else:
+				vz = 0.0
+	else:
+		_tumble_vel = 0.0
+		_tumble_angle = lerpf(_tumble_angle, 0.0, minf(1.0, dt * 12.0))
 
 	# World Boss telegraphed AoE ground slam
 	if is_boss and telegraph_timer > 0.0:
@@ -191,11 +238,30 @@ func _physics_process(delta: float) -> void:
 	# Autonomous acquisition & combat AI
 	_step_ai(dt)
 
-	# Integrate movement + knockback decay
-	knock_vel = knock_vel.lerp(Vector2.ZERO, minf(1.0, dt * 7.5))
+	# Low-friction Ice Patch detection + knockback decay + Domino Bowling collision
+	_on_ice = _world != null and _world.has_method("is_on_ice") and _world.is_on_ice(global_position)
+	var decay_rate := 1.4 if _on_ice else 7.5
+	knock_vel = knock_vel.lerp(Vector2.ZERO, minf(1.0, dt * decay_rate))
+	if _on_ice and z_height <= 1.0:
+		knock_vel += velocity * 0.38 * dt
 	velocity += knock_vel
 	move_and_slide()
 	velocity -= knock_vel
+
+	# Domino Knockback Bowling: airborne or high-speed knocked-back unit bowls over nearby enemies!
+	if (z_height > 6.0 or knock_vel.length() > 115.0) and _world != null and _world.has_method("check_domino_bowling"):
+		_world.check_domino_bowling(self)
+
+	# Emit dash / Hero combo-finisher afterimage silhouettes
+	if (archetype == "hero_t101s" and (swing_timer > 0.14 or velocity.length() > 130.0)) or (mount_type == "drake" and velocity.length() > 110.0) or knock_vel.length() > 150.0:
+		_afterimage_cd -= dt
+		if _afterimage_cd <= 0.0 and _world != null and _world.has_method("spawn_afterimage"):
+			_afterimage_cd = 0.065
+			var gcol := Color(0.98, 0.80, 0.14) if archetype == "hero_t101s" else (Color(1.0, 0.45, 0.12) if archetype == "fire_bender" else faction_color)
+			_world.spawn_afterimage(global_position + Vector2(0, -z_height), gcol, _lean_angle)
+
+	# Step 4-node Verlet Cape / Archer Scarf
+	_step_verlet_cloak(dt)
 
 	# Update visuals: BPM breathing, acceleration lean, squash-and-stretch, atlas frame
 	_update_visual_animation(dt)
@@ -252,6 +318,15 @@ func _perform_attack(foe: Unit25D) -> void:
 		_world.spawn_projectile(self, foe, attack_damage * 1.15, pcol, archetype)
 		return
 
+	# Simultaneous Melee Sword-Clash Parry & Slow-Mo Time Dilation!
+	if foe.swing_timer > 0.08 and _clash_cd <= 0.0 and foe._clash_cd <= 0.0 and archetype != "archer" and foe.archetype != "archer":
+		if randf() < (0.55 if (archetype == "hero_t101s" or foe.archetype == "hero_t101s" or foe.is_boss) else 0.30):
+			_clash_cd = 1.4
+			foe._clash_cd = 1.4
+			if _world != null and _world.has_method("trigger_sword_clash"):
+				_world.trigger_sword_clash(self, foe)
+			return
+
 	var dmg := attack_damage * (1.45 if combo_step == 2 else 1.0)
 	var kb := (240.0 if archetype == "hero_t101s" else 145.0) * (1.35 if combo_step == 2 else 1.0)
 	foe.apply_damage(dmg, global_position, kb, self)
@@ -267,6 +342,30 @@ func _update_facing(v: Vector2) -> void:
 		_dir_str = "SE" if v.x >= 0.0 else "SW"
 	else:
 		_dir_str = "NE" if v.x >= 0.0 else "NW"
+
+func _step_verlet_cloak(dt: float) -> void:
+	if _cloak_nodes.size() < 4:
+		return
+	var anchor := global_position + Vector2(0, -z_height - 20.0)
+	_cloak_nodes[0] = anchor
+	var f_sign := 1.0 if (_dir_str == "SE" or _dir_str == "NE") else -1.0
+	var wind := Vector2(36.0 - f_sign * 22.0, 12.0) - velocity * 0.25
+	for i in range(1, _cloak_nodes.size()):
+		var cur := _cloak_nodes[i]
+		var prev := _cloak_prev[i]
+		_cloak_prev[i] = cur
+		_cloak_nodes[i] = cur + (cur - prev) * 0.84 + wind * dt
+	for _iter in range(2):
+		_cloak_nodes[0] = anchor
+		for i in range(_cloak_nodes.size() - 1):
+			var d := _cloak_nodes[i + 1] - _cloak_nodes[i]
+			var dist := maxf(0.001, d.length())
+			var diff := (dist - 6.5) / dist
+			_cloak_nodes[i + 1] -= d * diff * (1.0 if i == 0 else 0.7)
+
+func impulse_cloak(delta_vec: Vector2) -> void:
+	for i in range(1, _cloak_nodes.size()):
+		_cloak_nodes[i] += delta_vec * (float(i) / float(_cloak_nodes.size()))
 
 func _update_visual_animation(dt: float) -> void:
 	var next_state := "idle"
@@ -295,8 +394,22 @@ func _update_visual_animation(dt: float) -> void:
 		target_lean += 0.14 * f_sign
 	_lean_angle = lerpf(_lean_angle, target_lean, minf(1.0, dt * 14.0))
 
-	_sprite.position.y = -z_height
-	_sprite.rotation = _lean_angle
+	var mount_lift := 0.0
+	if _mount_sprite != null and not _mount_pack.is_empty():
+		var m_dirs: Array = _mount_pack.get("directions", ["SE", "SW", "NE", "NW"])
+		var md_idx := maxi(0, m_dirs.find(_dir_str))
+		var m_frames := int(_mount_pack.get("frames", 6))
+		var m_fps := float(_mount_pack.get("fps", 10.0))
+		var mf_idx := int(floor(t_sec * m_fps)) % maxi(1, m_frames)
+		var mcw := int(_mount_pack.get("cell_w", 160))
+		var mch := int(_mount_pack.get("cell_h", 160))
+		_mount_sprite.region_rect = Rect2(mf_idx * mcw, md_idx * mch, mcw, mch)
+		var drake_hover := (24.0 + sin(t_sec * 4.2 + float(get_instance_id() % 31)) * 5.0) if mount_type == "drake" else 0.0
+		_mount_sprite.position.y = -z_height - drake_hover
+		mount_lift = 18.0 + drake_hover
+
+	_sprite.position.y = -z_height - mount_lift
+	_sprite.rotation = _lean_angle + _tumble_angle
 
 	if _shader_mat != null:
 		_shader_mat.set_shader_parameter("hit_flash", clampf(hit_flash_timer / 0.16, 0.0, 1.0))
@@ -355,6 +468,19 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, telegraph_radius, 0.0, TAU, 36, Color(0.98, 0.32, 0.38, 0.92), 3.0)
 
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	# Live 4-node Verlet Flowing Cape / Archer Scarf
+	if _cloak_nodes.size() >= 4:
+		var pts := PackedVector2Array()
+		var c_col := Color(0.75, 0.12, 0.14, 0.88) if archetype == "hero_t101s" else (Color(0.92, 0.36, 0.06, 0.80) if archetype == "fire_bender" else (Color(0.10, 0.56, 0.72, 0.80) if archetype == "mystic_bender" else Color(0.10, 0.42, 0.22, 0.82)))
+		var w_scale := 0.55 if archetype == "archer" else 1.0
+		for i in range(_cloak_nodes.size()):
+			var lp := _cloak_nodes[i] - global_position
+			pts.append(lp + Vector2(-(3.0 + i * 1.1) * w_scale, 0.0))
+		for i in range(_cloak_nodes.size() - 1, -1, -1):
+			var lp := _cloak_nodes[i] - global_position
+			pts.append(lp + Vector2((3.0 + i * 1.1) * w_scale, 0.0))
+		draw_colored_polygon(pts, c_col)
 
 	# Tapered Crescent Melee Slash Smear Arc
 	if _slash_alpha > 0.05 and archetype != "archer":

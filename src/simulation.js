@@ -578,8 +578,8 @@ export class PrehistoricPlanetaryGame {
     }
 
     toggleMountForSelected() {
-        const mounts = [null, 'mammoth', 'sabre', 'drake'];
-        const labels = ['On Foot', '🦣 War-Mammoth', '🐅 Armored Sabre-Cat', '🐉 Crimson Sky-Drake'];
+        const mounts = [null, 'warhorse', 'mammoth', 'sabre', 'drake'];
+        const labels = ['On Foot', '🐎 Armored Warhorse', '🦣 War-Mammoth', '🐅 Armored Sabre-Cat', '🐉 Crimson Sky-Drake'];
         let changed = 0;
         const targets = this.selectedIds.length > 0
             ? this.villagers.filter(v => this.selectedIds.includes(v.id))
@@ -1550,6 +1550,7 @@ export class PrehistoricPlanetaryGame {
             const copy = { ...b };
             delete copy._isBuilding;
             delete copy._footprintStamped;
+            delete copy._bannerNodes;
             return copy;
         };
         return {
@@ -2036,11 +2037,25 @@ export class PrehistoricPlanetaryGame {
             return;
         }
 
+        // Simultaneous Melee Sword-Clash Parry & Time-Dilation Slow-Mo!
+        const bothMelee = u.fightingStyle !== 'archery' && target.fightingStyle !== 'archery';
+        if (bothMelee && (target.swingAnim || 0) > 0.10 && !(u._clashCd > 0) && !(target._clashCd > 0)) {
+            if (Math.random() < (u.hasOneRing || target.hasOneRing || target.isBoss ? 0.55 : 0.28)) {
+                u._clashCd = 1.4;
+                target._clashCd = 1.4;
+                this._physicsEngine?.triggerSwordClash?.(this, u, target);
+                return;
+            }
+        }
+
         target.hp -= dmg;
         target.hitFlash = 0.18;
         if (u.hasOneRing || u.comboStep === 2 || dmg >= 36) {
             u._hitStopTimer = Math.max(u._hitStopTimer || 0, 0.055);
             target._hitStopTimer = Math.max(target._hitStopTimer || 0, 0.062);
+            if (u.comboStep === 2 || u.hasOneRing) {
+                this._physicsEngine?.spawnAfterimage?.(u);
+            }
             this._physicsEngine?.addDirectionalShake(
                 u.hasOneRing ? 6.5 : 4.2,
                 Math.cos(attackAngle),

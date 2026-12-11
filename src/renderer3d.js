@@ -34,6 +34,8 @@ const MODEL_FILES = {
   boss_magma_behemoth: 'boss_magma_behemoth.glb',
   boss_leviathan: 'boss_leviathan.glb',
   boss_thunder_roc: 'boss_thunder_roc.glb',
+  mount_warhorse: 'mount_warhorse.glb',
+  mount_drake: 'mount_drake.glb',
   bldg_town_center: 'bldg_town_center.glb',
   bldg_hut: 'bldg_hut.glb',
   bldg_barracks: 'bldg_barracks.glb',
@@ -360,7 +362,7 @@ export class Three3DWorldRenderer {
             this.templates.set(key, root);
             this.modelsLoadedCount++;
             // Clear pooled placeholders for this category so fresh GLB clones spawn immediately
-            if (key === 'warrior' || key.startsWith('arch_') || key.startsWith('boss_')) this._clearPool(this.unitPool, this.unitsGroup);
+            if (key === 'warrior' || key.startsWith('arch_') || key.startsWith('boss_') || key.startsWith('mount_')) this._clearPool(this.unitPool, this.unitsGroup);
             else if (key.startsWith('bldg_')) this._clearPool(this.buildingPool, this.buildingsGroup);
             else if (key === 'prop_war_galley') this._clearPool(this.galleyPool, this.propsGroup);
             else if (key === 'prop_trebuchet' || key === 'prop_battering_ram') this._clearPool(this.siegePool, this.propsGroup);
@@ -761,7 +763,17 @@ export class Three3DWorldRenderer {
       ? 'arch_mystic_bender'
       : 'warrior';
 
-    if (existing && existing.modelKey === wantModel && existing.factionColor === factionColor) {
+    const wantMount = u.isBoss
+      ? null
+      : u.mountType === 'drake' && this.templates.has('mount_drake')
+      ? 'mount_drake'
+      : u.mountType === 'warhorse' && this.templates.has('mount_warhorse')
+      ? 'mount_warhorse'
+      : u.mountType === 'mammoth' && this.templates.has('boss_mammoth')
+      ? 'boss_mammoth'
+      : null;
+
+    if (existing && existing.modelKey === wantModel && existing.mountKey === wantMount && existing.factionColor === factionColor) {
       return existing;
     }
     if (existing && existing.root) {
@@ -770,7 +782,22 @@ export class Three3DWorldRenderer {
 
     const THREE = this.THREE;
     const root = new THREE.Group();
+    let mountModel = null;
+    const mountJoints = {};
+    if (wantMount) {
+      mountModel = this._cloneTemplateWithTint(wantMount, factionColor);
+      if (wantMount === 'boss_mammoth') mountModel.scale.setScalar(0.68);
+      root.add(mountModel);
+      for (const mjn of ['BodyRoot', 'NeckJoint', 'WingR', 'WingL', 'TailJoint', 'LegFR', 'LegFL', 'LegBR', 'LegBL', 'Trunk']) {
+        const mf = mountModel.getObjectByName(mjn);
+        if (mf) mountJoints[mjn] = mf;
+      }
+    }
+
     const model = this._cloneTemplateWithTint(wantModel, factionColor);
+    if (wantMount) {
+      model.position.y = wantMount === 'boss_mammoth' ? 1.55 : (wantMount === 'mount_drake' ? 1.42 : 1.28);
+    }
     root.add(model);
 
     // Selection ring & Ring-Bearer / Bender aura ring
@@ -791,9 +818,10 @@ export class Three3DWorldRenderer {
     auraRing.visible = false;
     root.add(auraRing);
 
-    // 3D Crescent Combat Slash Arc mesh attached to fighter
+    // 3D Crescent Combat Slash Arc + Glowing Sword-Trail Ribbon attached to fighter
+    const slashColor = u.hasOneRing ? 0xf43f5e : (u.bender === 'fire' ? 0xf97316 : (u.bender === 'water' ? 0x38bdf8 : 0xfde047));
     const slashMat = new THREE.MeshBasicMaterial({
-      color: u.hasOneRing ? 0xf43f5e : 0xfde047,
+      color: slashColor,
       transparent: true,
       opacity: 0.88,
       side: THREE.DoubleSide,
@@ -803,6 +831,18 @@ export class Three3DWorldRenderer {
     slashArc.visible = false;
     root.add(slashArc);
 
+    const trailCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+    });
+    const trailCore = new THREE.Mesh(this._sharedGeos.slashArc, trailCoreMat);
+    trailCore.position.set(0, 1.24, -0.42);
+    trailCore.scale.set(0.84, 0.84, 0.84);
+    trailCore.visible = false;
+    root.add(trailCore);
+
     // Cache articulated joint references for 60fps 3D combat animation
     const joints = {};
     for (const jName of ['RootPelvis', 'Torso', 'HeadJoint', 'ShoulderR', 'SwordJoint', 'ShoulderL', 'HipR', 'HipL', 'CapeJoint', 'Head', 'Trunk', 'ArmR', 'ArmL', 'WingR', 'WingL']) {
@@ -811,7 +851,7 @@ export class Three3DWorldRenderer {
     }
 
     this.unitsGroup.add(root);
-    const entry = { root, model, joints, selRing, auraRing, auraMat, slashArc, slashMat, modelKey: wantModel, factionColor, seen: true };
+    const entry = { root, model, mountModel, mountJoints, joints, selRing, auraRing, auraMat, slashArc, slashMat, trailCore, trailCoreMat, modelKey: wantModel, mountKey: wantMount, factionColor, seen: true };
     this.unitPool.set(u.id, entry);
     return entry;
   }
@@ -900,14 +940,43 @@ export class Three3DWorldRenderer {
       if (j.ShoulderL) j.ShoulderL.rotation.x = 0.35 + stride * 0.58;
     }
 
-    // 3D Glowing Slash Crescent Arc visibility & whip
-    const showSlash = (u.swingAnim || 0) > 0.12 && (u.swingAnim || 0) < 0.38;
+    // 3D Glowing Slash Crescent + Layered Sword-Trail Ribbon
+    const showSlash = (u.swingAnim || 0) > 0.10 && (u.swingAnim || 0) < 0.42;
     entry.slashArc.visible = showSlash;
+    if (entry.trailCore) entry.trailCore.visible = showSlash;
     if (showSlash) {
       const p = 1 - u.swingAnim / 0.48;
-      entry.slashArc.rotation.y = -1.2 + p * 2.8;
-      entry.slashArc.scale.setScalar(u.hasOneRing ? 1.55 : 1.18);
-      entry.slashMat.opacity = Math.max(0.15, Math.min(0.92, u.swingAnim * 2.6));
+      const comboTilt = (u.comboStep || 0) === 1 ? -0.32 : ((u.comboStep || 0) === 2 ? 0.38 : 0.08);
+      entry.slashArc.rotation.set(comboTilt, -1.35 + p * 3.1, 0);
+      entry.slashArc.scale.setScalar((u.hasOneRing ? 1.65 : 1.24) * (u.comboStep === 2 ? 1.2 : 1.0));
+      entry.slashMat.opacity = Math.max(0.15, Math.min(0.92, u.swingAnim * 2.7));
+      if (entry.trailCore) {
+        entry.trailCore.rotation.set(comboTilt * 0.9, -1.55 + p * 3.25, 0);
+        entry.trailCore.scale.setScalar((u.hasOneRing ? 1.38 : 1.04) * (u.comboStep === 2 ? 1.18 : 1.0));
+        entry.trailCoreMat.opacity = Math.max(0.18, Math.min(0.95, u.swingAnim * 2.9));
+      }
+    }
+
+    // 3D Knockback Launch Tumble Rotation when knocked airborne
+    if (entry.model) {
+      entry.model.rotation.x = (u.z || 0) > 2 ? (u._tumbleAngle || 0) : 0;
+    }
+
+    // 3D Heroic Mount Animation (Warhorse gallop / Sky-Drake wingbeats)
+    if (entry.mountJoints) {
+      const mj = entry.mountJoints;
+      const gallopRate = speed > 6 ? 12.0 : 3.2;
+      const gp = tSec * gallopRate + idSeed;
+      const gs = Math.sin(gp);
+      if (mj.WingR && mj.WingL) {
+        mj.WingR.rotation.z = -gs * 0.65;
+        mj.WingL.rotation.z = gs * 0.65;
+      }
+      if (mj.LegFR) mj.LegFR.rotation.x = gs * (speed > 6 ? 0.72 : 0.12);
+      if (mj.LegFL) mj.LegFL.rotation.x = Math.sin(gp + 0.7) * (speed > 6 ? 0.72 : 0.12);
+      if (mj.LegBR) mj.LegBR.rotation.x = -gs * (speed > 6 ? 0.68 : 0.12);
+      if (mj.LegBL) mj.LegBL.rotation.x = -Math.sin(gp + 0.7) * (speed > 6 ? 0.68 : 0.12);
+      if (mj.TailJoint) mj.TailJoint.rotation.y = Math.cos(gp * 0.7) * 0.35;
     }
   }
 
@@ -1302,6 +1371,59 @@ export class Three3DWorldRenderer {
         );
         m.position.set(dxW * WORLD_SCALE, this.sampleGroundHeight(sm.x, sm.y) + (sm.z || 8) * WORLD_SCALE, dyW * WORLD_SCALE);
         m.scale.setScalar(Math.max(0.5, (sm.radius || 8) * WORLD_SCALE * 1.5));
+      }
+      // 3D Low-Friction Ice Patches & Scorch Craters
+      for (const dec of pe.groundDecals || []) {
+        if (this.vfxUsed >= 165) break;
+        if (dec.type !== 'ice' && dec.type !== 'scorch') continue;
+        const dxW = wrapDX(camX, dec.x);
+        const dyW = dec.y - camY;
+        if (Math.abs(dxW) > 950 || Math.abs(dyW) > 950) continue;
+        const isIce = dec.type === 'ice';
+        const m = this._acquireVfxMesh(
+          this._sharedGeos.box,
+          isIce ? 0xbae6fd : 0x1c1917,
+          isIce ? 0x38bdf8 : 0x000000,
+          Math.max(0.15, Math.min(0.68, dec.life / 4))
+        );
+        const rad3 = Math.max(1.2, (dec.radius || 24) * WORLD_SCALE * 2.0);
+        m.position.set(dxW * WORLD_SCALE, this.sampleGroundHeight(dec.x, dec.y) + 0.08, dyW * WORLD_SCALE);
+        m.scale.set(rad3, 0.08, rad3);
+      }
+      // 3D Dash/Finisher Afterimage Silhouettes
+      for (const gh of pe.afterimageGhosts || []) {
+        if (this.vfxUsed >= 175) break;
+        const dxW = wrapDX(camX, gh.x);
+        const dyW = gh.y - camY;
+        if (Math.abs(dxW) > 950 || Math.abs(dyW) > 950) continue;
+        const colHex = gh.color === '#facc15' ? 0xfacc15 : (gh.color === '#fb923c' ? 0xfb923c : (gh.color === '#38bdf8' ? 0x38bdf8 : 0xe2e8f0));
+        const m = this._acquireVfxMesh(this._sharedGeos.box, colHex, colHex, Math.max(0.1, (gh.life / gh.maxLife) * 0.45));
+        m.position.set(dxW * WORLD_SCALE, this.sampleGroundHeight(gh.x, gh.y) + (gh.z || 0) * WORLD_SCALE + 1.0, dyW * WORLD_SCALE);
+        m.scale.set(0.65, 1.65, 0.55);
+      }
+      // 3D Heavy Elemental Bursts (Earth Pillar, Tsunami Crest, Shield Shatter)
+      for (const bv of pe.blenderVfxBursts || []) {
+        if (this.vfxUsed >= 185) break;
+        const dxW = wrapDX(camX, bv.x);
+        const dyW = bv.y - camY;
+        if (Math.abs(dxW) > 1000 || Math.abs(dyW) > 1000) continue;
+        const prog = Math.max(0, Math.min(1, 1 - bv.life / bv.maxLife));
+        const gy = this.sampleGroundHeight(bv.x, bv.y);
+        if (bv.key === 'earth_pillar') {
+          const rise = Math.sin(prog * Math.PI);
+          const m = this._acquireVfxMesh(this._sharedGeos.box, 0x78716c, 0x000000, 0.92);
+          m.position.set(dxW * WORLD_SCALE, gy + rise * 2.2, dyW * WORLD_SCALE);
+          m.scale.set(1.5, Math.max(0.2, rise * 4.4), 1.5);
+        } else if (bv.key === 'tsunami_wave') {
+          const arch = Math.sin(prog * Math.PI);
+          const m = this._acquireVfxMesh(this._sharedGeos.sphere, 0x0284c7, 0x38bdf8, Math.max(0.2, arch * 0.85));
+          m.position.set(dxW * WORLD_SCALE, gy + arch * 1.8, dyW * WORLD_SCALE);
+          m.scale.set(3.2 + prog * 2.0, Math.max(0.3, arch * 3.0), 1.8);
+        } else {
+          const m = this._acquireVfxMesh(this._sharedGeos.vortexRing, 0xfef08a, 0xfacc15, Math.max(0.15, 1 - prog));
+          m.position.set(dxW * WORLD_SCALE, gy + 1.2, dyW * WORLD_SCALE);
+          m.scale.setScalar(1.2 + prog * 3.4);
+        }
       }
     }
 

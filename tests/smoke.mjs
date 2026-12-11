@@ -646,6 +646,10 @@ game.cam.zoom = 1.04;
       leviathan: { file: 'bosses/lev.png', cellWidth: 192, cellHeight: 192, drawWidth: 134, drawHeight: 134, frames: 6, fps: 8, directions: dirs },
       thunder_roc: { file: 'bosses/roc.png', cellWidth: 192, cellHeight: 192, drawWidth: 134, drawHeight: 134, frames: 6, fps: 8, directions: dirs },
     },
+    mounts: {
+      warhorse: { file: 'mounts/warhorse_base.png', normal: 'mounts/warhorse_normal.png', cellWidth: 160, cellHeight: 160, drawWidth: 86, drawHeight: 86, frames: 6, fps: 10, directions: dirs },
+      drake: { file: 'mounts/drake_base.png', normal: 'mounts/drake_normal.png', cellWidth: 160, cellHeight: 160, drawWidth: 106, drawHeight: 106, frames: 6, fps: 10, directions: dirs },
+    },
     buildings: {
       town_center: { file: 'buildings/tc.png', mask: 'buildings/tc_mask.png', drawX: -64, drawY: -102, drawWidth: 128, drawHeight: 120 },
       hut: { file: 'buildings/hut.png', mask: 'buildings/hut_mask.png', drawX: -64, drawY: -102, drawWidth: 128, drawHeight: 120 },
@@ -667,6 +671,9 @@ game.cam.zoom = 1.04;
     vfx: {
       fire_burst: { file: 'vfx/fire.png', cols: 4, rows: 4, frames: 16, cellWidth: 128, cellHeight: 128 },
       ring_shockwave: { file: 'vfx/ring.png', cols: 4, rows: 4, frames: 16, cellWidth: 128, cellHeight: 128 },
+      earth_pillar: { file: 'vfx/earth_pillar.png', cols: 4, rows: 4, frames: 16, cellWidth: 128, cellHeight: 128 },
+      tsunami_wave: { file: 'vfx/tsunami_wave.png', cols: 4, rows: 4, frames: 16, cellWidth: 128, cellHeight: 128 },
+      shield_shatter: { file: 'vfx/shield_shatter.png', cols: 4, rows: 4, frames: 16, cellWidth: 128, cellHeight: 128 },
     },
   };
   const preloaded = {
@@ -684,6 +691,8 @@ game.cam.zoom = 1.04;
     'boss:magma_behemoth': mkMockImg(1152, 768),
     'boss:leviathan': mkMockImg(1152, 768),
     'boss:thunder_roc': mkMockImg(1152, 768),
+    'mount:warhorse': mkMockImg(960, 640),
+    'mount:drake': mkMockImg(960, 640),
     'bldg:town_center': mkMockImg(256, 240),
     'bldg_mask:town_center': mkMockImg(256, 240),
     'bldg:hut': mkMockImg(256, 240),
@@ -701,6 +710,9 @@ game.cam.zoom = 1.04;
     'mountain:grassland': mkMockImg(280, 220),
     'vfx:fire_burst': mkMockImg(512, 512),
     'vfx:ring_shockwave': mkMockImg(512, 512),
+    'vfx:earth_pillar': mkMockImg(512, 512),
+    'vfx:tsunami_wave': mkMockImg(512, 512),
+    'vfx:shield_shatter': mkMockImg(512, 512),
   };
 
   ba.registerManifest(mockManifest, false, preloaded);
@@ -713,20 +725,26 @@ game.cam.zoom = 1.04;
   const tcSprite = ba.getBuildingSprite('town_center', 2, '#2e6fd9');
   const houseAlias = ba.getBuildingSprite('house', 2, '#c93b2b');
   const bossSheet = ba.getBossSheet('🦖 Elder Titan Mammoth');
+  const warhorseSheet = ba.getMountSheet('warhorse');
+  const drakeSheet = ba.getMountSheet('drake');
   const collapseStrip = ba.getCollapseStrip(true);
   const vfxBook = ba.getVfxFlipbook('ring_shockwave');
+  const pillarBook = ba.getVfxFlipbook('earth_pillar');
+  const tsunamiBook = ba.getVfxFlipbook('tsunami_wave');
+  const shatterBook = ba.getVfxFlipbook('shield_shatter');
 
   assert(
     blueAtlas && redAtlas && blueAtlas.canvas !== redAtlas.canvas &&
     heroAtlas?.archKey === 'hero_t101s' && archerAtlas?.archKey === 'archer' &&
     fireAtlas?.archKey === 'fire_bender' && mysticAtlas?.archKey === 'mystic_bender' &&
-    tcSprite && houseAlias && bossSheet && collapseStrip && vfxBook,
-    'BlenderAssetPack resolves tinted unit/archetype/building atlases, aliases, World Bosses, collapse strips & VFX flipbooks'
+    warhorseSheet?.mountKey === 'warhorse' && drakeSheet?.mountKey === 'drake' &&
+    tcSprite && houseAlias && bossSheet && collapseStrip && vfxBook && pillarBook && tsunamiBook && shatterBook,
+    'BlenderAssetPack resolves tinted unit/archetype/building atlases, mounts, aliases, World Bosses, collapse strips & heavy VFX flipbooks'
   );
 
-  // Full render pass exercising all Blender hooks (archetypes, units, boss, buildings, collapse, galley, siege, biomes, VFX)
-  if (game.villagers[1]) game.villagers[1].fightingStyle = 'archery';
-  if (game.villagers[2]) game.villagers[2].bender = 'water';
+  // Full render pass exercising all Blender hooks (archetypes, mounts, units, boss, buildings, collapse, galley, siege, biomes, VFX)
+  if (game.villagers[1]) { game.villagers[1].fightingStyle = 'archery'; game.villagers[1].mountType = 'warhorse'; }
+  if (game.villagers[2]) { game.villagers[2].bender = 'water'; game.villagers[2].mountType = 'drake'; }
   game.parryRings.push({ x: game.cam.x, y: game.cam.y, radius: 14, maxRadius: 240, color: '#f43f5e', life: 0.5 });
   game._worldOrder.collapsingStructures.push({ x: game.cam.x + 40, y: game.cam.y, radius: 32, type: 'tower', name: 'BlenderTower', maxHp: 500, life: 0.8, maxLife: 1.45 });
   if (game.worldBosses[0]) {
@@ -885,6 +903,11 @@ game.cam.zoom = 1.04;
           root.add(new Obj3D(jn));
         }
         root.add(new Mesh(new Geo(4), new Mat({ name: 'FactionTunic' }), 'Surcoat'));
+      } else if (url.includes('mount_')) {
+        for (const jn of ['BodyRoot', 'NeckJoint', 'WingR', 'WingL', 'TailJoint', 'LegFR', 'LegFL', 'LegBR', 'LegBL']) {
+          root.add(new Obj3D(jn));
+        }
+        root.add(new Mesh(new Geo(4), new Mat({ name: 'FactionTunic' }), 'Caparison'));
       } else {
         root.add(new Mesh(new Geo(4), new Mat({ name: 'FactionRoof' }), 'Body'));
       }
@@ -893,13 +916,23 @@ game.cam.zoom = 1.04;
   }
 
   const ok3d = await game.toggle3DMode({ THREE: MockTHREE, GLTFLoader: MockGLTFLoader });
-  assert(ok3d && game.mode3D === true && game._renderer3d.modelsLoadedCount === 25, `3D Blender WebGL mode activates and loads all ${game._renderer3d.modelsLoadedCount}/25 GLB templates`);
+  assert(ok3d && game.mode3D === true && game._renderer3d.modelsLoadedCount === 27, `3D Blender WebGL mode activates and loads all ${game._renderer3d.modelsLoadedCount}/27 GLB templates`);
 
-  // Trigger combat slash, boss, meteors, collapse debris & orbit/duel controls across Day & Night
+  // Trigger combat slash, mounts (Warhorse & Sky-Drake), airborne tumble, ice/vfx bursts & orbit/duel controls
   if (game.villagers[0]) {
     game.villagers[0].swingAnim = 0.25;
+    game.villagers[0].comboStep = 2;
     game.villagers[0].bender = 'fire';
+    game.villagers[0].mountType = 'warhorse';
   }
+  if (game.villagers[1]) {
+    game.villagers[1].mountType = 'drake';
+    game.villagers[1].z = 16;
+    game.villagers[1]._tumbleAngle = 1.4;
+  }
+  game._physicsEngine.spawnIcePatch(game.cam.x, game.cam.y, 38);
+  game._physicsEngine.spawnBlenderVfx('earth_pillar', game.cam.x + 20, game.cam.y, 1.1);
+  game._physicsEngine.spawnBlenderVfx('tsunami_wave', game.cam.x - 20, game.cam.y, 1.1);
   game.keysDown.add('q');
   game.keysDown.add('r');
   game.lightingMode = 2; // Night with dynamic 3D PointLights
@@ -915,6 +948,56 @@ game.cam.zoom = 1.04;
     threeRenderCalls >= 2 && threeNaNs === 0 && exited3d && game.mode3D === false,
     `3D Blender WebGL mode rendered ${threeRenderCalls} frames (Day/Night/DuelCam/Combat/VFX) with 0 NaNs and toggled cleanly back to 2.5D`
   );
+}
+
+// 29. Combat Juice, Cloth & Elemental Terrain Physics (Sword-Clash Slow-Mo, Afterimages, Tumble/Skid, Ice Friction, Rainstorm, Banners, Grass Waves)
+{
+  const pe = game._physicsEngine;
+  const f1 = game.createVillager(1020, 2320, 'DuelistA', false);
+  const f2 = game.createEnemyRaider(1045, 2320, 'DuelistB', false, null);
+  f1.kx = 0; f2.kx = 0;
+
+  // Sword-clash parry activates slow-mo time dilation, dual pushback, sparks & shatter VFX
+  pe.triggerSwordClash(game, f1, f2);
+  const slowed = pe.getTimeScale() < 0.3 && f1.kx < -50 && f2.kx > 50 && pe.blenderVfxBursts.some(b => b.key === 'shield_shatter');
+  for (let s = 0; s < 12; s++) pe.stepTimeDilation(0.02);
+  assert(slowed && pe.getTimeScale() === 1.0, 'Sword-clash parry triggers 0.22x time dilation, dual skid & recovers cleanly to 1.0x');
+
+  // Afterimage ghosts + heavy launch tumble + bounce skid marks
+  pe.spawnAfterimage(f1, '#facc15');
+  f2.z = 22; f2.vz = -180; f2.kx = 160; f2._tumbleVel = 10;
+  game.enemies.push(f2);
+  for (let s = 0; s < 14; s++) pe.stepWorldPhysics(game, 0.016, null);
+  assert(pe.afterimageGhosts.length > 0 && pe.skidMarks.length > 0, 'Afterimage trails and airborne ground-bounce skid marks simulate cleanly');
+
+  // Low-friction ice patch reduces knockback decay vs normal ground
+  const skater = game.createVillager(1260, 2320, 'IceSkater', false);
+  const walkerNormal = game.createVillager(1460, 2320, 'DirtWalker', false);
+  pe.spawnIcePatch(1260, 2320, 48);
+  skater.kx = 180; walkerNormal.kx = 180;
+  skater.vx = 0; walkerNormal.vx = 0;
+  game.villagers.push(skater, walkerNormal);
+  for (let s = 0; s < 12; s++) pe.stepWorldPhysics(game, 0.016, null);
+  assert(skater._onIce === true && skater.kx > walkerNormal.kx * 1.4, `Low-friction ice patch sustains slide velocity (ice kx=${skater.kx.toFixed(1)} > normal ${walkerNormal.kx.toFixed(1)})`);
+
+  // Dynamic rainstorm physics (wets units, quenches scorches into steam, bounces rain splashes) + Banners + Grass waves
+  const prevWeather = game.weatherMode;
+  game.weatherMode = 1;
+  game.cam.x = 1020; game.cam.y = 2320; game.cam.zoom = 1.0;
+  pe.spawnGroundDecal(1020, 2320, 'scorch', 22);
+  const prevSteam = pe.smokePuffs.filter(p => p.isSteam).length;
+  for (let s = 0; s < 40; s++) pe.stepWorldPhysics(game, 0.02, null);
+  const hasBanners = game.buildings.some(b => Array.isArray(b._bannerNodes) && b._bannerNodes.length === 4);
+  const hasGrass = pe.grassTufts.size > 0;
+  const rainWorked = (skater._wetTimer || 0) > 0 && pe.rainSplashes.length > 0;
+  canvasNaNs = 0;
+  game.ctx._depth = 0;
+  game.render();
+  if (game.ctx._depth !== 0) canvasNaNs++;
+  game.weatherMode = prevWeather;
+  game.villagers = game.villagers.filter(v => v !== skater && v !== walkerNormal);
+  game.enemies = game.enemies.filter(e => e !== f2);
+  assert(hasBanners && hasGrass && rainWorked && canvasNaNs === 0, `Verlet citadel banners, parted grass waves (${pe.grassTufts.size} tufts), and rainstorm physics render with 0 Canvas NaNs (steam Δ=${pe.smokePuffs.filter(p => p.isSteam).length - prevSteam})`);
 }
 
 log(`\n=== SMOKE SUITE: ${passed} passed, ${failed} failed ===`);
