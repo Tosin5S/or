@@ -54,6 +54,9 @@ case "${ONLY}" in
   units)
     run_pack "bake_units.py"
     ;;
+  archetypes)
+    run_pack "bake_archetypes.py"
+    ;;
   bosses)
     run_pack "bake_bosses.py"
     ;;
@@ -68,13 +71,14 @@ case "${ONLY}" in
     ;;
   all)
     run_pack "bake_units.py"
+    run_pack "bake_archetypes.py"
     run_pack "bake_bosses.py"
     run_pack "bake_buildings.py"
     run_pack "bake_terrain_and_vfx.py"
     run_pack "export_glb_pack.py"
     ;;
   *)
-    echo "Unknown --only target '${ONLY}'. Expected: all | units | bosses | buildings | terrain | glb"
+    echo "Unknown --only target '${ONLY}'. Expected: all | units | archetypes | bosses | buildings | terrain | glb"
     exit 1
     ;;
 esac

@@ -83,7 +83,7 @@ export class BlenderAssetPack {
 
     if (!manifest || typeof manifest !== 'object') return;
 
-    // Build fast rowIndex map for unit atlases
+    // Build fast rowIndex map for unit & archetype atlases
     if (manifest.units && Array.isArray(manifest.units.rows)) {
       const rMap = new Map();
       manifest.units.rows.forEach((rowDef, idx) => {
@@ -92,6 +92,19 @@ export class BlenderAssetPack {
         }
       });
       this.rowIndexCache.set('units', rMap);
+    }
+    if (manifest.archetypes && typeof manifest.archetypes === 'object') {
+      for (const [archKey, spec] of Object.entries(manifest.archetypes)) {
+        if (spec && Array.isArray(spec.rows)) {
+          const aMap = new Map();
+          spec.rows.forEach((rowDef, idx) => {
+            if (rowDef && rowDef.state && rowDef.dir) {
+              aMap.set(`${rowDef.state}:${rowDef.dir}`, { idx, frames: rowDef.frames || 4 });
+            }
+          });
+          this.rowIndexCache.set(`arch:${archKey}`, aMap);
+        }
+      }
     }
 
     if (!preloadImages || typeof Image === 'undefined') return;
@@ -113,6 +126,12 @@ export class BlenderAssetPack {
     if (manifest.units) {
       queueImage('units:base', manifest.units.base);
       if (manifest.units.mask) queueImage('units:mask', manifest.units.mask);
+    }
+    if (manifest.archetypes && typeof manifest.archetypes === 'object') {
+      for (const [archKey, spec] of Object.entries(manifest.archetypes)) {
+        if (spec && spec.base) queueImage(`arch:${archKey}:base`, spec.base);
+        if (spec && spec.mask) queueImage(`arch:${archKey}:mask`, spec.mask);
+      }
     }
     if (manifest.bosses && typeof manifest.bosses === 'object') {
       for (const [bossKey, spec] of Object.entries(manifest.bosses)) {
@@ -231,6 +250,50 @@ export class BlenderAssetPack {
       footOffsetY: u.footOffsetY ?? 8,
       rowIndex: this.rowIndexCache.get('units') || new Map(),
       states: u.states || null,
+    };
+  }
+
+  getArchetypeKey(unit) {
+    if (!unit) return null;
+    if (unit.isT101s || unit.hasOneRing) return 'hero_t101s';
+    if (unit.fightingStyle === 'archery' || unit.weaponType === 'bow' || unit.isArcher) return 'archer';
+    if (unit.bender === 'fire') return 'fire_bender';
+    if (unit.bender === 'water' || unit.bender === 'earth' || unit.bender === 'air' || unit.bender === 'avatar') {
+      return 'mystic_bender';
+    }
+    return null;
+  }
+
+  getArchetypeAtlas(unit, factionColor = '#2e6fd9') {
+    if (!this.enabled || !this.manifest || !this.manifest.archetypes) return null;
+    const archKey = this.getArchetypeKey(unit);
+    if (!archKey || !this.manifest.archetypes[archKey]) return null;
+
+    const baseImg = this._getReadyImage(`arch:${archKey}:base`);
+    if (!baseImg) return null;
+
+    const colorKey = `arch:${archKey}:${String(factionColor || '#2e6fd9').toLowerCase()}`;
+    let canvas = this.tintedUnitCache.get(colorKey);
+    if (!canvas) {
+      const maskImg = this._getReadyImage(`arch:${archKey}:mask`);
+      canvas = this._composeTinted(baseImg, maskImg, factionColor);
+      if (this.tintedUnitCache.size > 64) {
+        const firstKey = this.tintedUnitCache.keys().next().value;
+        this.tintedUnitCache.delete(firstKey);
+      }
+      this.tintedUnitCache.set(colorKey, canvas);
+    }
+
+    const spec = this.manifest.archetypes[archKey];
+    return {
+      archKey,
+      canvas,
+      cellWidth: spec.cellWidth || 128,
+      cellHeight: spec.cellHeight || 128,
+      drawWidth: spec.drawWidth || 58,
+      drawHeight: spec.drawHeight || 58,
+      footOffsetY: spec.footOffsetY ?? 9,
+      rowIndex: this.rowIndexCache.get(`arch:${archKey}`) || new Map(),
     };
   }
 

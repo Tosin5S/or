@@ -362,6 +362,87 @@ def restore_materials(backup):
                 obj.material_slots[idx].material = m
 
 
+def make_camera_normal_mat(name="HD2DCameraNormal"):
+    """
+    Create an OpenGL screen/camera-space normal map Emission shader (R=Right, G=Up, B=Out).
+    Compatible directly with Godot 4 CanvasTexture.normal_texture + PointLight2D!
+    """
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.inputs["Strength"].default_value = 1.0
+
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    vtrans = nt.nodes.new("ShaderNodeVectorTransform")
+    vtrans.vector_type = "NORMAL"
+    vtrans.convert_from = "WORLD"
+    vtrans.convert_to = "CAMERA"
+
+    vscale = nt.nodes.new("ShaderNodeVectorMath")
+    vscale.operation = "MULTIPLY"
+    # Blender Cycles camera-space Z points into the scene, so negate Z so +B points out toward the viewer
+    vscale.inputs[1].default_value = (0.5, 0.5, -0.5)
+
+    vadd = nt.nodes.new("ShaderNodeVectorMath")
+    vadd.operation = "ADD"
+    vadd.inputs[1].default_value = (0.5, 0.5, 0.5)
+
+    nt.links.new(geom.outputs["Normal"], vtrans.inputs["Vector"])
+    nt.links.new(vtrans.outputs["Vector"], vscale.inputs[0])
+    nt.links.new(vscale.outputs["Vector"], vadd.inputs[0])
+    nt.links.new(vadd.outputs["Vector"], em.inputs["Color"])
+    nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
+def swap_to_normal_map_pass(scene, objects):
+    """
+    Swap every mesh material to the camera-space normal shader and switch color
+    management to Raw (linear, exposure 0) so RGB values encode exact surface normals.
+    Returns (mat_backup, prev_view_transform, prev_exposure, prev_samples).
+    """
+    norm_mat = make_camera_normal_mat("HD2DCameraNormal")
+    backup = {}
+    for obj in objects:
+        if obj.type != "MESH":
+            continue
+        orig = [slot.material for slot in obj.material_slots]
+        backup[obj] = orig
+        if len(obj.material_slots) == 0:
+            obj.data.materials.append(norm_mat)
+        else:
+            for idx in range(len(orig)):
+                obj.material_slots[idx].material = norm_mat
+
+    prev_vt = scene.view_settings.view_transform
+    prev_exp = scene.view_settings.exposure
+    prev_samples = scene.cycles.samples if scene.render.engine == "CYCLES" else None
+    try:
+        scene.view_settings.view_transform = "Raw"
+    except Exception:
+        pass
+    scene.view_settings.exposure = 0.0
+    if scene.render.engine == "CYCLES":
+        scene.cycles.samples = 2
+    return (backup, prev_vt, prev_exp, prev_samples)
+
+
+def restore_from_normal_map_pass(scene, state_tuple):
+    backup, prev_vt, prev_exp, prev_samples = state_tuple
+    restore_materials(backup)
+    try:
+        scene.view_settings.view_transform = prev_vt
+    except Exception:
+        pass
+    scene.view_settings.exposure = prev_exp
+    if prev_samples is not None and scene.render.engine == "CYCLES":
+        scene.cycles.samples = prev_samples
+
+
 def render_frame_buffer(scene, tmp_path):
     """Render current scene frame to tmp_path and return (array('f'), w, h) in bottom-up RGBA."""
     scene.render.filepath = tmp_path

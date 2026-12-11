@@ -26,6 +26,10 @@ const TERRAIN_SEG = 68;
 
 const MODEL_FILES = {
   warrior: 'warrior.glb',
+  arch_hero_t101s: 'arch_hero_t101s.glb',
+  arch_archer: 'arch_archer.glb',
+  arch_fire_bender: 'arch_fire_bender.glb',
+  arch_mystic_bender: 'arch_mystic_bender.glb',
   boss_mammoth: 'boss_mammoth.glb',
   boss_magma_behemoth: 'boss_magma_behemoth.glb',
   boss_leviathan: 'boss_leviathan.glb',
@@ -356,7 +360,7 @@ export class Three3DWorldRenderer {
             this.templates.set(key, root);
             this.modelsLoadedCount++;
             // Clear pooled placeholders for this category so fresh GLB clones spawn immediately
-            if (key === 'warrior' || key.startsWith('boss_')) this._clearPool(this.unitPool, this.unitsGroup);
+            if (key === 'warrior' || key.startsWith('arch_') || key.startsWith('boss_')) this._clearPool(this.unitPool, this.unitsGroup);
             else if (key.startsWith('bldg_')) this._clearPool(this.buildingPool, this.buildingsGroup);
             else if (key === 'prop_war_galley') this._clearPool(this.galleyPool, this.propsGroup);
             else if (key === 'prop_trebuchet' || key === 'prop_battering_ram') this._clearPool(this.siegePool, this.propsGroup);
@@ -745,7 +749,17 @@ export class Three3DWorldRenderer {
       : u.hasOneRing
       ? '#eab308'
       : u.color || u.tribeColor || '#2e6fd9';
-    const wantModel = u.isBoss ? getBossModelKey(u.name) : 'warrior';
+    const wantModel = u.isBoss
+      ? getBossModelKey(u.name)
+      : (u.isT101s || u.hasOneRing) && this.templates.has('arch_hero_t101s')
+      ? 'arch_hero_t101s'
+      : (u.fightingStyle === 'archery' || u.weaponType === 'bow' || u.isArcher) && this.templates.has('arch_archer')
+      ? 'arch_archer'
+      : u.bender === 'fire' && this.templates.has('arch_fire_bender')
+      ? 'arch_fire_bender'
+      : u.bender && this.templates.has('arch_mystic_bender')
+      ? 'arch_mystic_bender'
+      : 'warrior';
 
     if (existing && existing.modelKey === wantModel && existing.factionColor === factionColor) {
       return existing;

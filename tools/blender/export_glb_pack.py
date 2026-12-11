@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy
 
+from bake_archetypes import apply_archetype_pose, build_archetype_rig
 from bake_bosses import animate_boss, build_boss
 from bake_buildings import build_structure_scene, build_war_prop
 from bake_units import apply_combat_pose, build_heroic_fighter_rig
@@ -83,11 +84,17 @@ def main():
         manifest["models"][key] = {"file": filename, "bytes": sz}
         print(f"[OneRing 3D GLB] Exported {key} -> {filename} ({sz // 1024} KB)")
 
-    # 1. Articulated Warrior / Bender Fighter Rig
+    # 1. Articulated Warrior / Bender Fighter Rig + 4 Archetypes
     scene = reset_scene()
     joints, _meshes, _masks = build_heroic_fighter_rig(scene)
     apply_combat_pose(joints, "idle", 0, 4)
     save_model("warrior", "warrior.glb")
+
+    for arch_key in ("hero_t101s", "archer", "fire_bender", "mystic_bender"):
+        reset_scene()
+        ajoints, _ameshes, _amasks = build_archetype_rig(arch_key)
+        apply_archetype_pose(arch_key, ajoints, "idle", 0, 4)
+        save_model(f"arch_{arch_key}", f"arch_{arch_key}.glb")
 
     # 2. All 4 Prehistoric World Bosses
     for boss_key in ("mammoth", "magma_behemoth", "leviathan", "thunder_roc"):
