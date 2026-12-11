@@ -63,14 +63,18 @@ case "${ONLY}" in
   terrain)
     run_pack "bake_terrain_and_vfx.py"
     ;;
+  glb)
+    run_pack "export_glb_pack.py"
+    ;;
   all)
     run_pack "bake_units.py"
     run_pack "bake_bosses.py"
     run_pack "bake_buildings.py"
     run_pack "bake_terrain_and_vfx.py"
+    run_pack "export_glb_pack.py"
     ;;
   *)
-    echo "Unknown --only target '${ONLY}'. Expected: all | units | bosses | buildings | terrain"
+    echo "Unknown --only target '${ONLY}'. Expected: all | units | bosses | buildings | terrain | glb"
     exit 1
     ;;
 esac

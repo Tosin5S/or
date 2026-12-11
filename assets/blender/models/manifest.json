@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "generator": "OneRing Blender 3D GLB Pack",
+  "models": {
+    "warrior": {
+      "file": "warrior.glb",
+      "bytes": 196356
+    },
+    "boss_mammoth": {
+      "file": "boss_mammoth.glb",
+      "bytes": 135380
+    },
+    "boss_magma_behemoth": {
+      "file": "boss_magma_behemoth.glb",
+      "bytes": 63944
+    },
+    "boss_leviathan": {
+      "file": "boss_leviathan.glb",
+      "bytes": 288312
+    },
+    "boss_thunder_roc": {
+      "file": "boss_thunder_roc.glb",
+      "bytes": 81568
+    },
+    "bldg_town_center": {
+      "file": "bldg_town_center.glb",
+      "bytes": 65920
+    },
+    "bldg_hut": {
+      "file": "bldg_hut.glb",
+      "bytes": 48664
+    },
+    "bldg_barracks": {
+      "file": "bldg_barracks.glb",
+      "bytes": 48668
+    },
+    "bldg_forge": {
+      "file": "bldg_forge.glb",
+      "bytes": 39372
+    },
+    "bldg_shrine": {
+      "file": "bldg_shrine.glb",
+      "bytes": 49068
+    },
+    "bldg_tower": {
+      "file": "bldg_tower.glb",
+      "bytes": 28116
+    },
+    "bldg_gatehouse": {
+      "file": "bldg_gatehouse.glb",
+      "bytes": 73892
+    },
+    "bldg_wonder": {
+      "file": "bldg_wonder.glb",
+      "bytes": 71480
+    },
+    "bldg_wall": {
+      "file": "bldg_wall.glb",
+      "bytes": 55308
+    },
+    "prop_war_galley": {
+      "file": "prop_war_galley.glb",
+      "bytes": 117228
+    },
+    "prop_trebuchet": {
+      "file": "prop_trebuchet.glb",
+      "bytes": 67612
+    },
+    "prop_battering_ram": {
+      "file": "prop_battering_ram.glb",
+      "bytes": 41980
+    },
+    "prop_tree_pine": {
+      "file": "prop_tree_pine.glb",
+      "bytes": 12356
+    },
+    "prop_tree_oak": {
+      "file": "prop_tree_oak.glb",
+      "bytes": 31568
+    },
+    "prop_ore_stone": {
+      "file": "prop_ore_stone.glb",
+      "bytes": 9912
+    },
+    "prop_ore_gold": {
+      "file": "prop_ore_gold.glb",
+      "bytes": 9984
+    }
+  }
+}

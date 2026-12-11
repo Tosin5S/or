@@ -170,6 +170,9 @@ export class PrehistoricPlanetaryGame {
     resize() {
         this.canvas.width = window.innerWidth;
         this.canvas.height = window.innerHeight;
+        if (this._renderer3d) {
+            this._renderer3d.resize(this.canvas.width, this.canvas.height);
+        }
     }
 
     getContinentAt(x) {

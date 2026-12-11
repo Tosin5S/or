@@ -10,6 +10,7 @@ import { EarthBiomeRenderer } from './biomes.js';
 import { EnvironmentSpriteBank, PlanetaryFootpathOverlay } from './environment.js';
 import { SovereignWorldOrderEngine } from './world_order.js';
 import { BlenderAssetPack, blenderAssets } from './blender_assets.js';
+import { Three3DWorldRenderer } from './renderer3d.js';
 
 export {
   VillagerSpriteBank,
@@ -21,6 +22,7 @@ export {
   SovereignWorldOrderEngine,
   BlenderAssetPack,
   blenderAssets,
+  Three3DWorldRenderer,
 };
 
 export function installIsometricGraphicsUpgrade(targetClassOrInstance) {

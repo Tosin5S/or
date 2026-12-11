@@ -15,6 +15,12 @@ export const rendererMethods = {
             this.renderMinimapRadar();
             return;
         }
+
+        if (this.mode3D && this._renderer3d && this._renderer3d.active) {
+            this._renderer3d.render(this);
+            this.renderMinimapRadar();
+            return;
+        }
     
         ctx.fillStyle = '#0c1424';
         ctx.fillRect(0, 0, w, h);
