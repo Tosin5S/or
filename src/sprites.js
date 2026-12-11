@@ -1643,7 +1643,56 @@ export class VillagerSpriteBank {
     const bob = Math.abs(Math.cos(phase)) * (walkSpeed > 4 ? 2.2 : 0.6);
     const mType = unit.mountType;
 
+    // Prefer Blender HD-2D animated mount spritesheet (Warhorse & Crimson Sky-Drake) when baked
+    const bMount = blenderAssets.getMountSheet(mType);
+    if (bMount) {
+      const dir = VillagerSpriteBank.vectorToDirection(unit.vx, unit.vy, unit._lastIsoDir || 'SE');
+      const dIdx = Math.max(0, bMount.directions.indexOf(dir));
+      const fIdx = Math.floor(gameTime * bMount.fps + (unit.id || 0)) % Math.max(1, bMount.frames);
+      const dw = bMount.drawWidth * scale;
+      const dh = bMount.drawHeight * scale;
+      ctx.save();
+      ctx.drawImage(
+        bMount.image,
+        fIdx * bMount.cellWidth,
+        dIdx * bMount.cellHeight,
+        bMount.cellWidth,
+        bMount.cellHeight,
+        -dw * 0.5,
+        -dh * 0.72,
+        dw,
+        dh
+      );
+      ctx.restore();
+      return (mType === 'drake' ? -18 : -16) * scale - bob;
+    }
+
     ctx.save();
+    if (mType === 'warhorse') {
+      ctx.fillStyle = 'rgba(10, 14, 18, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(0, 3, 19 * scale, 7.5 * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      drawLimb(ctx, -10 * f * scale, (-11 - bob) * scale, (-11 * f - stride) * scale, 2, 3.6 * scale, '#3e2723', '#5d4037');
+      drawLimb(ctx, 10 * f * scale, (-11 - bob) * scale, (11 * f + stride) * scale, 2, 3.6 * scale, '#4e342e', '#6d4c41');
+      ctx.fillStyle = '#4e342e';
+      ctx.strokeStyle = '#1b0f0d';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(0, (-13 - bob) * scale, 16 * scale, 8.2 * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Steel caparison & neck
+      ctx.fillStyle = unit.isT101s ? '#991b1b' : '#1d4ed8';
+      ctx.fillRect(-9 * scale, (-20 - bob) * scale, 18 * scale, 9 * scale);
+      ctx.fillStyle = '#5d4037';
+      ctx.beginPath();
+      ctx.arc(14 * f * scale, (-22 - bob) * scale, 5.5 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return -16 * scale - bob;
+    }
     if (mType === 'mammoth') {
       ctx.fillStyle = 'rgba(10, 14, 18, 0.38)';
       ctx.beginPath();
@@ -2188,11 +2237,13 @@ export class VillagerSpriteBank {
     const windupLean = (unit._attackWindup || 0) > 0 ? -(unit._attackWindup / 0.14) * 0.22 * fSign : 0;
     const followLean = (unit.swingAnim || 0) > 0.22 && !windupLean ? 0.14 * fSign : 0;
     const totalLean = Math.max(-0.32, Math.min(0.32, baseLean + windupLean + followLean));
-    ctx.rotate(totalLean);
+    const tumbleRot = (unit.z || 0) > 2 ? (unit._tumbleAngle || 0) : (unit._tumbleAngle || 0) * 0.25;
+    ctx.rotate(totalLean + tumbleRot);
     ctx.scale(unit._squashX * breathX, unit._squashY * breathY);
 
-    // Verlet flowing cloak ribbon behind Ring-bearer & Elemental Benders
-    if ((unit.hasOneRing || unit.bender) && Array.isArray(unit._cloakNodes) && unit._cloakNodes.length >= 3) {
+    // Verlet flowing cloak / archer scarf ribbon behind Ring-bearer, Elemental Benders & Archers
+    if ((unit.hasOneRing || unit.bender || unit.fightingStyle === 'archery' || unit.isArcher) && Array.isArray(unit._cloakNodes) && unit._cloakNodes.length >= 3) {
+      const isScarfOnly = !unit.hasOneRing && !unit.bender;
       const cloakColor = unit.hasOneRing
         ? 'rgba(185, 28, 28, 0.85)'
         : unit.bender === 'fire'
@@ -2201,25 +2252,28 @@ export class VillagerSpriteBank {
         ? 'rgba(14, 116, 144, 0.78)'
         : unit.bender === 'earth'
         ? 'rgba(77, 124, 15, 0.78)'
+        : isScarfOnly
+        ? 'rgba(22, 101, 52, 0.82)'
         : 'rgba(148, 163, 184, 0.75)';
       ctx.save();
       ctx.fillStyle = cloakColor;
       ctx.strokeStyle = unit.hasOneRing ? '#facc15' : 'rgba(15, 23, 42, 0.45)';
       ctx.lineWidth = 1.1;
       const nodes = unit._cloakNodes;
+      const widthScale = isScarfOnly ? 0.55 : 1.0;
       ctx.beginPath();
-      ctx.moveTo(-4 * baseScale, -22 * baseScale);
+      ctx.moveTo(-4 * widthScale * baseScale, -22 * baseScale);
       for (let ci = 1; ci < nodes.length; ci++) {
         const cx = wrapDX(unit.x, nodes[ci].x) * 0.9;
         const cy = -22 * baseScale + (nodes[ci].y - unit.y) * 0.65 + ci * 5.2 * baseScale;
-        ctx.lineTo(cx - (3 + ci * 1.1) * baseScale, cy);
+        ctx.lineTo(cx - (3 + ci * 1.1) * widthScale * baseScale, cy);
       }
       for (let ci = nodes.length - 1; ci >= 1; ci--) {
         const cx = wrapDX(unit.x, nodes[ci].x) * 0.9;
         const cy = -22 * baseScale + (nodes[ci].y - unit.y) * 0.65 + ci * 5.2 * baseScale;
-        ctx.lineTo(cx + (3 + ci * 1.1) * baseScale, cy);
+        ctx.lineTo(cx + (3 + ci * 1.1) * widthScale * baseScale, cy);
       }
-      ctx.lineTo(4 * baseScale, -22 * baseScale);
+      ctx.lineTo(4 * widthScale * baseScale, -22 * baseScale);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();

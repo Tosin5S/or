@@ -38,6 +38,14 @@
       "file": "boss_thunder_roc.glb",
       "bytes": 81568
     },
+    "mount_warhorse": {
+      "file": "mount_warhorse.glb",
+      "bytes": 79840
+    },
+    "mount_drake": {
+      "file": "mount_drake.glb",
+      "bytes": 77936
+    },
     "bldg_town_center": {
       "file": "bldg_town_center.glb",
       "bytes": 65920

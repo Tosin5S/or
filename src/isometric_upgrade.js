@@ -181,9 +181,12 @@ export function installIsometricGraphicsUpgrade(targetClassOrInstance) {
         try { origUpdate.call(this, safeDt); } catch (e) { console.warn('[OneRing] core update error:', e); }
         return;
       }
-      const simDt = Math.min(0.08, safeDt * (this.simSpeed || 1));
+      physicsEngine.stepTimeDilation(safeDt);
+      const timeScale = physicsEngine.getTimeScale();
+      const dilatedDt = safeDt * timeScale;
+      const simDt = Math.min(0.08, dilatedDt * (this.simSpeed || 1));
       try { worldOrder.organizeCityLayouts(this); } catch (e) { console.warn('[OneRing] layout error:', e); }
-      try { origUpdate.call(this, safeDt); } catch (e) { console.warn('[OneRing] core update error:', e); }
+      try { origUpdate.call(this, dilatedDt); } catch (e) { console.warn('[OneRing] core update error:', e); }
       try { worldOrder.stepWorldOrderAndLifecycle(this, simDt); } catch (e) { console.warn('[OneRing] lifecycle error:', e); }
       try { footpaths.updateTraffic(this.villagers, simDt); } catch (e) { console.warn('[OneRing] footpaths error:', e); }
       // Fixed-timestep 60Hz physics accumulator without double-stepping on >60Hz monitors
@@ -294,6 +297,10 @@ return result;
       if (target && !target.invincible && reflex !== 'blocked') {
         const lift = Math.min(280, Math.max(65, scaledForce * 0.72));
         target.vz = Math.max(target.vz || 0, lift);
+        if (force >= 185 && !target.isBoss) {
+          const dirSign = wrapDX(fromX, target.x) >= 0 ? 1 : -1;
+          target._tumbleVel = dirSign * Math.min(14, 7.5 + (force - 185) * 0.03);
+        }
         if (force >= 120) { worldOrder.resolveAnatomicalHitZone(this, null, target, Math.round(force * 0.14)); }
         if (force >= 220) {
           physicsEngine.addDirectionalShake(

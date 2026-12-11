@@ -713,6 +713,30 @@
       "frames": 16,
       "cellWidth": 128,
       "cellHeight": 128
+    },
+    "earth_pillar": {
+      "file": "vfx/earth_pillar.png",
+      "cols": 4,
+      "rows": 4,
+      "frames": 16,
+      "cellWidth": 128,
+      "cellHeight": 128
+    },
+    "tsunami_wave": {
+      "file": "vfx/tsunami_wave.png",
+      "cols": 4,
+      "rows": 4,
+      "frames": 16,
+      "cellWidth": 128,
+      "cellHeight": 128
+    },
+    "shield_shatter": {
+      "file": "vfx/shield_shatter.png",
+      "cols": 4,
+      "rows": 4,
+      "frames": 16,
+      "cellWidth": 128,
+      "cellHeight": 128
     }
   },
   "archetypes": {
@@ -1342,6 +1366,40 @@
           "frames": 6,
           "fps": 12
         }
+      ]
+    }
+  },
+  "mounts": {
+    "warhorse": {
+      "file": "mounts/warhorse_base.png",
+      "normal": "mounts/warhorse_normal.png",
+      "cellWidth": 160,
+      "cellHeight": 160,
+      "drawWidth": 86,
+      "drawHeight": 86,
+      "frames": 6,
+      "fps": 10,
+      "directions": [
+        "SE",
+        "SW",
+        "NE",
+        "NW"
+      ]
+    },
+    "drake": {
+      "file": "mounts/drake_base.png",
+      "normal": "mounts/drake_normal.png",
+      "cellWidth": 160,
+      "cellHeight": 160,
+      "drawWidth": 106,
+      "drawHeight": 106,
+      "frames": 6,
+      "fps": 10,
+      "directions": [
+        "SE",
+        "SW",
+        "NE",
+        "NW"
       ]
     }
   }

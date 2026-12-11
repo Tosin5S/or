@@ -138,6 +138,11 @@ export class BlenderAssetPack {
         if (spec && spec.file) queueImage(`boss:${bossKey}`, spec.file);
       }
     }
+    if (manifest.mounts && typeof manifest.mounts === 'object') {
+      for (const [mKey, spec] of Object.entries(manifest.mounts)) {
+        if (spec && spec.file) queueImage(`mount:${mKey}`, spec.file);
+      }
+    }
     if (manifest.buildings && typeof manifest.buildings === 'object') {
       for (const [bKey, spec] of Object.entries(manifest.buildings)) {
         if (spec && spec.file) queueImage(`bldg:${bKey}`, spec.file);
@@ -319,6 +324,25 @@ export class BlenderAssetPack {
       drawHeight: spec.drawHeight || 132,
       frames: spec.frames || 6,
       fps: spec.fps || 8,
+      directions: spec.directions || ['SE', 'SW', 'NE', 'NW'],
+    };
+  }
+
+  getMountSheet(mountType = '') {
+    if (!this.enabled || !this.manifest || !this.manifest.mounts || !mountType) return null;
+    const key = mountType === 'horse' ? 'warhorse' : String(mountType);
+    const spec = this.manifest.mounts[key];
+    const img = this._getReadyImage(`mount:${key}`);
+    if (!spec || !img) return null;
+    return {
+      image: img,
+      mountKey: key,
+      cellWidth: spec.cellWidth || 160,
+      cellHeight: spec.cellHeight || 160,
+      drawWidth: spec.drawWidth || 92,
+      drawHeight: spec.drawHeight || 92,
+      frames: spec.frames || 6,
+      fps: spec.fps || 10,
       directions: spec.directions || ['SE', 'SW', 'NE', 'NW'],
     };
   }

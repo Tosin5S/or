@@ -21,6 +21,7 @@ import bpy
 from bake_archetypes import apply_archetype_pose, build_archetype_rig
 from bake_bosses import animate_boss, build_boss
 from bake_buildings import build_structure_scene, build_war_prop
+from bake_mounts_and_elements import animate_mount, build_mount_rig
 from bake_units import apply_combat_pose, build_heroic_fighter_rig
 from glb_exporter import export_scene_to_glb
 from studio_common import make_pbr_mat, parse_cli_args, reset_scene
@@ -96,12 +97,18 @@ def main():
         apply_archetype_pose(arch_key, ajoints, "idle", 0, 4)
         save_model(f"arch_{arch_key}", f"arch_{arch_key}.glb")
 
-    # 2. All 4 Prehistoric World Bosses
+    # 2. All 4 Prehistoric World Bosses + Heroic Mounts
     for boss_key in ("mammoth", "magma_behemoth", "leviathan", "thunder_roc"):
         reset_scene()
         _tt, parts = build_boss(boss_key)
         animate_boss(boss_key, parts, 0, 6)
         save_model(f"boss_{boss_key}", f"boss_{boss_key}.glb")
+
+    for m_key in ("warhorse", "drake"):
+        reset_scene()
+        mparts, _mmeshes = build_mount_rig(m_key)
+        animate_mount(m_key, mparts, 0, 6)
+        save_model(f"mount_{m_key}", f"mount_{m_key}.glb")
 
     # 3. Core 3D Architectural Buildings (reset 45-deg iso root rotation so buildings align cleanly in 3D)
     for b_type in (
