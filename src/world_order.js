@@ -6,6 +6,7 @@ import {
   wrapX,
   wrapDX,
 } from './constants.js';
+import { blenderAssets } from './blender_assets.js';
 
 const MASTERPLAN_HOME_LAYOUT = {
   shipyard: [{ x: 780, y: 2108 }],
@@ -2977,6 +2978,21 @@ export class SovereignWorldOrderEngine {
       ctx.beginPath();
       ctx.ellipse(0, 0, r * (1 + prog * 0.9), r * (0.5 + prog * 0.45), 0, 0, Math.PI * 2);
       ctx.fill();
+      const bCollapse = blenderAssets.getCollapseStrip(cs.type !== 'hut' && cs.type !== 'house' && cs.type !== 'sawmill');
+      if (bCollapse) {
+        const cFrame = Math.min(bCollapse.frames - 1, Math.max(0, Math.floor(prog * bCollapse.frames)));
+        ctx.drawImage(
+          bCollapse.image,
+          cFrame * bCollapse.cellWidth,
+          0,
+          bCollapse.cellWidth,
+          bCollapse.cellHeight,
+          -bCollapse.drawWidth * 0.5,
+          -bCollapse.drawHeight * 0.72,
+          bCollapse.drawWidth,
+          bCollapse.drawHeight
+        );
+      }
       ctx.font = 'bold 10.5px Inter, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ef4444';

@@ -9,6 +9,7 @@ import { CombatAndPowersVFXRenderer } from './vfx.js';
 import { EarthBiomeRenderer } from './biomes.js';
 import { EnvironmentSpriteBank, PlanetaryFootpathOverlay } from './environment.js';
 import { SovereignWorldOrderEngine } from './world_order.js';
+import { BlenderAssetPack, blenderAssets } from './blender_assets.js';
 
 export {
   VillagerSpriteBank,
@@ -18,6 +19,8 @@ export {
   EnvironmentSpriteBank,
   PlanetaryFootpathOverlay,
   SovereignWorldOrderEngine,
+  BlenderAssetPack,
+  blenderAssets,
 };
 
 export function installIsometricGraphicsUpgrade(targetClassOrInstance) {
@@ -38,6 +41,10 @@ export function installIsometricGraphicsUpgrade(targetClassOrInstance) {
   worldOrder.labelMode = 'minimal';
   proto._physicsEngine = physicsEngine;
   proto._worldOrder = worldOrder;
+  proto._blenderAssets = blenderAssets;
+  if (typeof fetch === 'function' && typeof Image !== 'undefined') {
+    blenderAssets.loadManifest();
+  }
   const origHandleUnitDeath = proto.handleUnitDeath;
   if (typeof origHandleUnitDeath === 'function') {
     proto.handleUnitDeath = function (unit, ...rest) {

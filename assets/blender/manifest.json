@@ -1,0 +1,703 @@
+{
+  "version": 1,
+  "generator": "OneRing Blender HD-2D Studio",
+  "units": {
+    "base": "units/unit_atlas_base.png",
+    "mask": "units/unit_atlas_mask.png",
+    "cellWidth": 128,
+    "cellHeight": 128,
+    "drawWidth": 58,
+    "drawHeight": 58,
+    "footOffsetY": 9,
+    "maxFrames": 8,
+    "rows": [
+      {
+        "state": "idle",
+        "dir": "SE",
+        "frames": 4,
+        "fps": 4
+      },
+      {
+        "state": "idle",
+        "dir": "SW",
+        "frames": 4,
+        "fps": 4
+      },
+      {
+        "state": "idle",
+        "dir": "NE",
+        "frames": 4,
+        "fps": 4
+      },
+      {
+        "state": "idle",
+        "dir": "NW",
+        "frames": 4,
+        "fps": 4
+      },
+      {
+        "state": "walk",
+        "dir": "SE",
+        "frames": 8,
+        "fps": 12
+      },
+      {
+        "state": "walk",
+        "dir": "SW",
+        "frames": 8,
+        "fps": 12
+      },
+      {
+        "state": "walk",
+        "dir": "NE",
+        "frames": 8,
+        "fps": 12
+      },
+      {
+        "state": "walk",
+        "dir": "NW",
+        "frames": 8,
+        "fps": 12
+      },
+      {
+        "state": "chop",
+        "dir": "SE",
+        "frames": 6,
+        "fps": 10
+      },
+      {
+        "state": "chop",
+        "dir": "SW",
+        "frames": 6,
+        "fps": 10
+      },
+      {
+        "state": "chop",
+        "dir": "NE",
+        "frames": 6,
+        "fps": 10
+      },
+      {
+        "state": "chop",
+        "dir": "NW",
+        "frames": 6,
+        "fps": 10
+      },
+      {
+        "state": "build",
+        "dir": "SE",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "build",
+        "dir": "SW",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "build",
+        "dir": "NE",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "build",
+        "dir": "NW",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "attack",
+        "dir": "SE",
+        "frames": 6,
+        "fps": 13
+      },
+      {
+        "state": "attack",
+        "dir": "SW",
+        "frames": 6,
+        "fps": 13
+      },
+      {
+        "state": "attack",
+        "dir": "NE",
+        "frames": 6,
+        "fps": 13
+      },
+      {
+        "state": "attack",
+        "dir": "NW",
+        "frames": 6,
+        "fps": 13
+      },
+      {
+        "state": "dodge",
+        "dir": "SE",
+        "frames": 4,
+        "fps": 14
+      },
+      {
+        "state": "dodge",
+        "dir": "SW",
+        "frames": 4,
+        "fps": 14
+      },
+      {
+        "state": "dodge",
+        "dir": "NE",
+        "frames": 4,
+        "fps": 14
+      },
+      {
+        "state": "dodge",
+        "dir": "NW",
+        "frames": 4,
+        "fps": 14
+      },
+      {
+        "state": "block",
+        "dir": "SE",
+        "frames": 4,
+        "fps": 10
+      },
+      {
+        "state": "block",
+        "dir": "SW",
+        "frames": 4,
+        "fps": 10
+      },
+      {
+        "state": "block",
+        "dir": "NE",
+        "frames": 4,
+        "fps": 10
+      },
+      {
+        "state": "block",
+        "dir": "NW",
+        "frames": 4,
+        "fps": 10
+      },
+      {
+        "state": "bend_cast",
+        "dir": "SE",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "bend_cast",
+        "dir": "SW",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "bend_cast",
+        "dir": "NE",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "bend_cast",
+        "dir": "NW",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "swim",
+        "dir": "SE",
+        "frames": 6,
+        "fps": 10
+      },
+      {
+        "state": "swim",
+        "dir": "SW",
+        "frames": 6,
+        "fps": 10
+      },
+      {
+        "state": "swim",
+        "dir": "NE",
+        "frames": 6,
+        "fps": 10
+      },
+      {
+        "state": "swim",
+        "dir": "NW",
+        "frames": 6,
+        "fps": 10
+      },
+      {
+        "state": "water_surf",
+        "dir": "SE",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "water_surf",
+        "dir": "SW",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "water_surf",
+        "dir": "NE",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "water_surf",
+        "dir": "NW",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "earth_stomp",
+        "dir": "SE",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "earth_stomp",
+        "dir": "SW",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "earth_stomp",
+        "dir": "NE",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "earth_stomp",
+        "dir": "NW",
+        "frames": 6,
+        "fps": 11
+      },
+      {
+        "state": "air_levitate",
+        "dir": "SE",
+        "frames": 6,
+        "fps": 9
+      },
+      {
+        "state": "air_levitate",
+        "dir": "SW",
+        "frames": 6,
+        "fps": 9
+      },
+      {
+        "state": "air_levitate",
+        "dir": "NE",
+        "frames": 6,
+        "fps": 9
+      },
+      {
+        "state": "air_levitate",
+        "dir": "NW",
+        "frames": 6,
+        "fps": 9
+      },
+      {
+        "state": "air_flight",
+        "dir": "SE",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "air_flight",
+        "dir": "SW",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "air_flight",
+        "dir": "NE",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "air_flight",
+        "dir": "NW",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "fire_kata",
+        "dir": "SE",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "fire_kata",
+        "dir": "SW",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "fire_kata",
+        "dir": "NE",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "fire_kata",
+        "dir": "NW",
+        "frames": 6,
+        "fps": 12
+      },
+      {
+        "state": "fire_jet",
+        "dir": "SE",
+        "frames": 6,
+        "fps": 13
+      },
+      {
+        "state": "fire_jet",
+        "dir": "SW",
+        "frames": 6,
+        "fps": 13
+      },
+      {
+        "state": "fire_jet",
+        "dir": "NE",
+        "frames": 6,
+        "fps": 13
+      },
+      {
+        "state": "fire_jet",
+        "dir": "NW",
+        "frames": 6,
+        "fps": 13
+      }
+    ]
+  },
+  "bosses": {
+    "mammoth": {
+      "file": "bosses/mammoth.png",
+      "cellWidth": 192,
+      "cellHeight": 192,
+      "drawWidth": 134,
+      "drawHeight": 134,
+      "frames": 6,
+      "fps": 8,
+      "directions": [
+        "SE",
+        "SW",
+        "NE",
+        "NW"
+      ]
+    },
+    "magma_behemoth": {
+      "file": "bosses/magma_behemoth.png",
+      "cellWidth": 192,
+      "cellHeight": 192,
+      "drawWidth": 134,
+      "drawHeight": 134,
+      "frames": 6,
+      "fps": 8,
+      "directions": [
+        "SE",
+        "SW",
+        "NE",
+        "NW"
+      ]
+    },
+    "leviathan": {
+      "file": "bosses/leviathan.png",
+      "cellWidth": 192,
+      "cellHeight": 192,
+      "drawWidth": 134,
+      "drawHeight": 134,
+      "frames": 6,
+      "fps": 8,
+      "directions": [
+        "SE",
+        "SW",
+        "NE",
+        "NW"
+      ]
+    },
+    "thunder_roc": {
+      "file": "bosses/thunder_roc.png",
+      "cellWidth": 192,
+      "cellHeight": 192,
+      "drawWidth": 134,
+      "drawHeight": 134,
+      "frames": 6,
+      "fps": 8,
+      "directions": [
+        "SE",
+        "SW",
+        "NE",
+        "NW"
+      ]
+    }
+  },
+  "buildings": {
+    "town_center": {
+      "file": "buildings/town_center.png",
+      "mask": "buildings/town_center_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "hut": {
+      "file": "buildings/hut.png",
+      "mask": "buildings/hut_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "barracks": {
+      "file": "buildings/barracks.png",
+      "mask": "buildings/barracks_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "forge": {
+      "file": "buildings/forge.png",
+      "mask": "buildings/forge_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "shrine": {
+      "file": "buildings/shrine.png",
+      "mask": "buildings/shrine_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "tower": {
+      "file": "buildings/tower.png",
+      "mask": "buildings/tower_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "market": {
+      "file": "buildings/market.png",
+      "mask": "buildings/market_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "gatehouse": {
+      "file": "buildings/gatehouse.png",
+      "mask": "buildings/gatehouse_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "shipyard": {
+      "file": "buildings/shipyard.png",
+      "mask": "buildings/shipyard_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "quarry": {
+      "file": "buildings/quarry.png",
+      "mask": "buildings/quarry_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "sawmill": {
+      "file": "buildings/sawmill.png",
+      "mask": "buildings/sawmill_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "kitchen": {
+      "file": "buildings/kitchen.png",
+      "mask": "buildings/kitchen_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "wonder": {
+      "file": "buildings/wonder.png",
+      "mask": "buildings/wonder_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    },
+    "wall": {
+      "file": "buildings/wall.png",
+      "mask": "buildings/wall_mask.png",
+      "drawX": -64,
+      "drawY": -102,
+      "drawWidth": 128,
+      "drawHeight": 120
+    }
+  },
+  "props": {
+    "war_galley": {
+      "file": "props/war_galley.png",
+      "drawX": -54,
+      "drawY": -56,
+      "drawWidth": 108,
+      "drawHeight": 72
+    },
+    "trebuchet": {
+      "file": "props/trebuchet.png",
+      "drawX": -40,
+      "drawY": -56,
+      "drawWidth": 80,
+      "drawHeight": 64
+    },
+    "battering_ram": {
+      "file": "props/battering_ram.png",
+      "drawX": -40,
+      "drawY": -54,
+      "drawWidth": 80,
+      "drawHeight": 62
+    },
+    "tree_pine": {
+      "file": "props/tree_pine.png",
+      "drawX": -32,
+      "drawY": -68,
+      "drawWidth": 64,
+      "drawHeight": 76
+    },
+    "tree_oak": {
+      "file": "props/tree_oak.png",
+      "drawX": -32,
+      "drawY": -68,
+      "drawWidth": 64,
+      "drawHeight": 76
+    },
+    "ore_stone": {
+      "file": "props/ore_stone.png",
+      "drawX": -22,
+      "drawY": -26,
+      "drawWidth": 44,
+      "drawHeight": 34
+    },
+    "ore_gold": {
+      "file": "props/ore_gold.png",
+      "drawX": -22,
+      "drawY": -26,
+      "drawWidth": 44,
+      "drawHeight": 34
+    }
+  },
+  "collapses": {
+    "stone": {
+      "file": "collapses/collapse_stone.png",
+      "frames": 12,
+      "cellWidth": 160,
+      "cellHeight": 160,
+      "drawWidth": 144,
+      "drawHeight": 144
+    },
+    "timber": {
+      "file": "collapses/collapse_timber.png",
+      "frames": 12,
+      "cellWidth": 160,
+      "cellHeight": 160,
+      "drawWidth": 144,
+      "drawHeight": 144
+    }
+  },
+  "biomes": {
+    "forest": {
+      "file": "biomes/forest.png"
+    },
+    "grassland": {
+      "file": "biomes/grassland.png"
+    },
+    "desert": {
+      "file": "biomes/desert.png"
+    },
+    "agriUrban": {
+      "file": "biomes/agriUrban.png"
+    },
+    "iceTundra": {
+      "file": "biomes/iceTundra.png"
+    },
+    "coastalSea": {
+      "file": "biomes/coastalSea.png"
+    },
+    "deepOcean": {
+      "file": "biomes/deepOcean.png"
+    }
+  },
+  "mountains": {
+    "iceTundra": {
+      "file": "mountains/iceTundra.png"
+    },
+    "desert": {
+      "file": "mountains/desert.png"
+    },
+    "forest": {
+      "file": "mountains/forest.png"
+    },
+    "agriUrban": {
+      "file": "mountains/agriUrban.png"
+    },
+    "grassland": {
+      "file": "mountains/grassland.png"
+    }
+  },
+  "vfx": {
+    "fire_burst": {
+      "file": "vfx/fire_burst.png",
+      "cols": 4,
+      "rows": 4,
+      "frames": 16,
+      "cellWidth": 128,
+      "cellHeight": 128
+    },
+    "water_splash": {
+      "file": "vfx/water_splash.png",
+      "cols": 4,
+      "rows": 4,
+      "frames": 16,
+      "cellWidth": 128,
+      "cellHeight": 128
+    },
+    "steam_cloud": {
+      "file": "vfx/steam_cloud.png",
+      "cols": 4,
+      "rows": 4,
+      "frames": 16,
+      "cellWidth": 128,
+      "cellHeight": 128
+    },
+    "meteor_impact": {
+      "file": "vfx/meteor_impact.png",
+      "cols": 4,
+      "rows": 4,
+      "frames": 16,
+      "cellWidth": 128,
+      "cellHeight": 128
+    },
+    "ring_shockwave": {
+      "file": "vfx/ring_shockwave.png",
+      "cols": 4,
+      "rows": 4,
+      "frames": 16,
+      "cellWidth": 128,
+      "cellHeight": 128
+    }
+  }
+}

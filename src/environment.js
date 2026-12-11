@@ -1,4 +1,5 @@
 import { WORLD_W, RIVER_Y, wrapX, wrapDX } from './constants.js';
+import { blenderAssets } from './blender_assets.js';
 
 const BUILDING_SPECS = {
   town_hall: { halfW: 44, halfH: 22, wallH: 36, roofH: 22, chimney: true, banner: true, isStone: true },
@@ -343,13 +344,18 @@ export class EnvironmentSpriteBank {
     const isEnemyOwner = building.owner === 'enemy' || (typeof building.owner === 'number' && building.owner !== 0);
     const factionColor = building.customColor || building.color || (isEnemyOwner ? '#c93b2b' : '#2e6fd9');
     const stage = progress < 0.35 ? 0 : progress < 1.0 ? 1 : 2;
-    const sprite = this.getBuildingCanvas(type, stage, factionColor);
+    const bBlender = blenderAssets.getBuildingSprite(type, stage, factionColor);
+    const sprite = bBlender ? null : this.getBuildingCanvas(type, stage, factionColor);
 
     ctx.save();
     ctx.translate(dx, sy);
     ctx.scale(1, invTilt);
 
-    ctx.drawImage(sprite, -64, -102, 128, 120);
+    if (bBlender) {
+      ctx.drawImage(bBlender.image, bBlender.drawX, bBlender.drawY, bBlender.drawWidth, bBlender.drawHeight);
+    } else {
+      ctx.drawImage(sprite, -64, -102, 128, 120);
+    }
 
     const spec = BUILDING_SPECS[type] || BUILDING_SPECS.house;
 
@@ -420,12 +426,23 @@ export class EnvironmentSpriteBank {
 
     if (node.type === 'tree') {
       const variant = (node.id || Math.round(node.x)) % 3 === 0 ? 'pine' : 'oak';
-      const sprite = this.getTreeCanvas(variant);
+      const bTree = blenderAssets.getPropSprite(variant === 'pine' ? 'tree_pine' : 'tree_oak');
       const sway = Math.sin(timeSec * 1.8 + node.x * 0.03 + node.y * 0.02) * 0.022;
       ctx.transform(1, 0, sway, 1, 0, 0);
-      ctx.drawImage(sprite, -29, -64, 64, 76);
+      if (bTree) {
+        ctx.drawImage(bTree.image, bTree.drawX, bTree.drawY, bTree.drawWidth, bTree.drawHeight);
+      } else {
+        const sprite = this.getTreeCanvas(variant);
+        ctx.drawImage(sprite, -29, -64, 64, 76);
+      }
     } else {
       const isGold = node.type === 'gold';
+      const bOre = blenderAssets.getPropSprite(isGold ? 'ore_gold' : 'ore_stone');
+      if (bOre) {
+        ctx.drawImage(bOre.image, bOre.drawX, bOre.drawY, bOre.drawWidth, bOre.drawHeight);
+        ctx.restore();
+        return;
+      }
       ctx.fillStyle = 'rgba(10, 14, 18, 0.28)';
       ctx.beginPath();
       ctx.ellipse(2, 2, 16, 8, 0, 0, Math.PI * 2);
@@ -624,6 +641,22 @@ export class EnvironmentSpriteBank {
 
     ctx.translate(0, bob);
 
+    const bGalley = blenderAssets.getPropSprite('war_galley');
+    if (bGalley) {
+      ctx.save();
+      ctx.scale(dir, 1);
+      ctx.drawImage(bGalley.image, bGalley.drawX, bGalley.drawY, bGalley.drawWidth, bGalley.drawHeight);
+      ctx.restore();
+      if (showBadges) {
+        ctx.fillStyle = '#fde047';
+        ctx.font = 'bold 8.5px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(g.name || '🐉 WAR GALLEY', 0, -49);
+      }
+      ctx.restore();
+      return;
+    }
+
     ctx.fillStyle = 'rgba(7, 16, 30, 0.45)';
     ctx.beginPath();
     ctx.ellipse(0, 8, 38, 9, 0, 0, Math.PI * 2);
@@ -811,6 +844,28 @@ export class EnvironmentSpriteBank {
     const name = (s.name || s.type || '').toLowerCase();
     const isRam = name.includes('ram') || name.includes('mammoth') || s.type === 'battering_ram';
     const facing = (s.vx || 0) < -0.05 ? -1 : 1;
+    const bSiege = blenderAssets.getPropSprite(isRam ? 'battering_ram' : 'trebuchet');
+    if (bSiege) {
+      ctx.save();
+      ctx.scale(facing, 1);
+      ctx.drawImage(bSiege.image, bSiege.drawX, bSiege.drawY, bSiege.drawWidth, bSiege.drawHeight);
+      ctx.restore();
+      if (s.hp < s.maxHp) {
+        const hpRatio = Math.max(0, Math.min(1, (s.hp || 1) / (s.maxHp || 1)));
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.fillRect(-20, -48, 40, 4.5);
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(-19, -47, Math.round(38 * hpRatio), 2.5);
+      }
+      if (showBadges && s.name) {
+        ctx.fillStyle = '#fde68a';
+        ctx.font = 'bold 8.5px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(typeof s.ammo === 'number' ? `${s.name} • 🪨:${s.ammo}/${s.maxAmmo || 6}` : s.name, 0, -52);
+      }
+      ctx.restore();
+      return;
+    }
 
     ctx.fillStyle = 'rgba(10, 14, 18, 0.36)';
     ctx.beginPath();

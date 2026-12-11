@@ -2,6 +2,7 @@ import {
     WORLD_W, WORLD_H, RIVER_Y, CONTINENTS, AGE_EPOCHS,
     wrapDX, solve2BoneIK, hash2D, getEarthTerrainAt
 } from './constants.js';
+import { blenderAssets } from './blender_assets.js';
 
 export const rendererMethods = {
     render() {
@@ -1272,12 +1273,42 @@ export const rendererMethods = {
         this.parryRings.forEach(r => {
             const rx = wrapDX(this.cam.x, r.x);
             const ry = r.y - this.cam.y;
-            const rad = r.radius + (r.maxRadius - r.radius) * (1 - r.life);
+            const tRing = Math.max(0, Math.min(1, 1 - r.life));
+            const rad = r.radius + (r.maxRadius - r.radius) * tRing;
             ctx.strokeStyle = r.color;
             ctx.lineWidth = 2.5;
             ctx.beginPath();
             ctx.arc(rx, ry, rad, 0, Math.PI * 2);
             ctx.stroke();
+
+            // Layer optional Blender Mantaflow/volumetric VFX flipbook on heavy bursts
+            const vfxKey = (r.maxRadius || 0) >= 160
+                ? (r.color === '#f43f5e' ? 'ring_shockwave' : 'meteor_impact')
+                : (r.color === '#f97316' || r.color === '#fb923c' ? 'fire_burst'
+                    : (r.color === '#38bdf8' ? 'water_splash' : null));
+            const fb = vfxKey ? blenderAssets.getVfxFlipbook(vfxKey) : null;
+            if (fb) {
+                const fIdx = Math.min(fb.frames - 1, Math.floor(tRing * fb.frames));
+                const col = fIdx % fb.cols;
+                const rowF = Math.floor(fIdx / fb.cols);
+                const drawSz = Math.max(48, (r.maxRadius || 90) * 1.45);
+                ctx.save();
+                ctx.translate(rx, ry);
+                ctx.scale(1, invTilt);
+                ctx.globalAlpha = Math.max(0.15, Math.min(0.95, 1 - tRing * 0.7));
+                ctx.drawImage(
+                    fb.image,
+                    col * fb.cellWidth,
+                    rowF * fb.cellHeight,
+                    fb.cellWidth,
+                    fb.cellHeight,
+                    -drawSz * 0.5,
+                    -drawSz * 0.58,
+                    drawSz,
+                    drawSz
+                );
+                ctx.restore();
+            }
         });
     
         this.clashSparks.forEach(s => {

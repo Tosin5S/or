@@ -1,0 +1,8 @@
+# Regeneratable Blender source scenes & backups (run ./tools/blender/bake_all.sh to recreate)
+assets/blender/sources/
+*.blend1
+
+# Python & OS clutter
+__pycache__/
+*.pyc
+.DS_Store
