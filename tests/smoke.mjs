@@ -764,6 +764,7 @@ game.cam.zoom = 1.04;
 // 28. Real-Time 3D Blender WebGL Mode (Three3DWorldRenderer + mock THREE/GLTFLoader)
 {
   let threeRenderCalls = 0;
+  let composerRenderCalls = 0;
   let threeNaNs = 0;
   const chkNum = (n) => { if (typeof n === 'number' && !Number.isFinite(n)) threeNaNs++; };
 
@@ -771,14 +772,21 @@ game.cam.zoom = 1.04;
     constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
     set(x, y, z) { chkNum(x); chkNum(y); chkNum(z); this.x = x; this.y = y; this.z = z; return this; }
     setScalar(s) { return this.set(s, s, s); }
+    normalize() {
+      const l = Math.hypot(this.x, this.y, this.z) || 1;
+      this.x /= l; this.y /= l; this.z /= l;
+      return this;
+    }
+    project() { this.set(0, 0, 0); return this; }
   }
   class Vec2 {
     constructor(x = 0, y = 0) { this.x = x; this.y = y; }
     set(x, y) { this.x = x; this.y = y; return this; }
   }
   class Color {
-    constructor(c = 0xffffff) { this.val = c; }
+    constructor(c = 0xffffff) { this.val = c; this.r = 1; this.g = 1; this.b = 1; }
     setHex(h) { this.val = h; return this; }
+    set(v) { this.val = v; return this; }
     copy(other) { this.val = other.val; return this; }
   }
   class Mat {
@@ -788,6 +796,8 @@ game.cam.zoom = 1.04;
       this.emissive = new Color(0x000000);
       this.opacity = p.opacity ?? 1;
       this.transparent = Boolean(p.transparent);
+      this.uniforms = p.uniforms || null;
+      this.size = p.size ?? 1;
     }
     clone() { return new Mat({ name: this.name, color: this.color.val, opacity: this.opacity, transparent: this.transparent }); }
   }
@@ -834,7 +844,9 @@ game.cam.zoom = 1.04;
       };
     }
     rotateX() {}
+    translate() {}
     setAttribute(k, attr) { this.attributes[k] = attr; }
+    setDrawRange() {}
     computeVertexNormals() {}
   }
   class Mesh extends Obj3D {
@@ -845,25 +857,47 @@ game.cam.zoom = 1.04;
       this.material = mat || new Mat();
     }
   }
+  class InstancedMesh extends Mesh {
+    constructor(geo, mat, max) {
+      super(geo, mat, 'Instanced');
+      this.max = max;
+      this.count = 0;
+      this.instanceMatrix = { needsUpdate: false };
+      this.instanceColor = { needsUpdate: false };
+    }
+    setMatrixAt() {}
+    setColorAt() {}
+  }
   const MockTHREE = {
     DoubleSide: 2,
+    BackSide: 1,
     PCFSoftShadowMap: 2,
     ACESFilmicToneMapping: 4,
     Vector3: Vec3,
     Vector2: Vec2,
     Color,
+    Euler: class { set(x, y, z) { chkNum(x); chkNum(y); chkNum(z); return this; } },
+    Quaternion: class { setFromEuler() { return this; } },
+    Matrix4: class { compose() { return this; } },
     FogExp2: class { constructor(c, d) { this.color = new Color(c); this.density = d; } },
-    Scene: class extends Obj3D { constructor() { super('Scene'); this.background = new Color(); } },
+    Scene: class extends Obj3D { constructor() { super('Scene'); this.background = new Color(); this.environment = null; this.environmentIntensity = 1; } },
     Group: class extends Obj3D {},
     Mesh,
+    InstancedMesh,
+    Points: class extends Obj3D { constructor(geo, mat) { super('Points'); this.geometry = geo; this.material = mat; } },
     MeshStandardMaterial: Mat,
     MeshBasicMaterial: Mat,
+    ShaderMaterial: Mat,
+    PointsMaterial: Mat,
+    BufferGeometry: class extends Geo {},
     PlaneGeometry: class extends Geo { constructor(_w, _h, sx = 4, sy = 4) { super((sx + 1) * (sy + 1)); } },
     RingGeometry: class extends Geo {},
     SphereGeometry: class extends Geo {},
     BoxGeometry: class extends Geo {},
     CylinderGeometry: class extends Geo {},
+    ConeGeometry: class extends Geo {},
     TorusGeometry: class extends Geo {},
+    PMREMGenerator: class { fromScene() { return { texture: { isTexture: true } }; } dispose() {} },
     BufferAttribute: class {
       constructor(arr, itemSize) { this.array = arr; this.itemSize = itemSize; this.count = arr.length / itemSize; }
       setXYZ(i, x, y, z) { chkNum(x); chkNum(y); chkNum(z); this.array[i * 3] = x; this.array[i * 3 + 1] = y; this.array[i * 3 + 2] = z; }
@@ -915,38 +949,72 @@ game.cam.zoom = 1.04;
     }
   }
 
-  const ok3d = await game.toggle3DMode({ THREE: MockTHREE, GLTFLoader: MockGLTFLoader });
-  assert(ok3d && game.mode3D === true && game._renderer3d.modelsLoadedCount === 27, `3D Blender WebGL mode activates and loads all ${game._renderer3d.modelsLoadedCount}/27 GLB templates`);
+  const MockComposer = class {
+    constructor() { this.passes = []; }
+    setSize() {}
+    addPass(p) { this.passes.push(p); }
+    render() { composerRenderCalls++; }
+  };
+  const MockRenderPass = class {};
+  const MockBloomPass = class { constructor(_res, str, rad, thr) { this.strength = str; this.radius = rad; this.threshold = thr; } };
+  const MockOutputPass = class {};
+  const MockRoomEnv = class {};
 
-  // Trigger combat slash, mounts (Warhorse & Sky-Drake), airborne tumble, ice/vfx bursts & orbit/duel controls
+  const ok3d = await game.toggle3DMode({
+    THREE: MockTHREE,
+    GLTFLoader: MockGLTFLoader,
+    EffectComposer: MockComposer,
+    RenderPass: MockRenderPass,
+    UnrealBloomPass: MockBloomPass,
+    OutputPass: MockOutputPass,
+    RoomEnvironment: MockRoomEnv,
+  });
+  const r3d = game._renderer3d;
+  assert(
+    ok3d && game.mode3D === true && r3d.modelsLoadedCount === 27 && r3d.skyDome && r3d.waterFX && r3d.grassSystem && r3d.weatherSparks && r3d.composer && r3d.envTexture,
+    `3D Three.js Next-Gen mode activates with ${r3d.modelsLoadedCount}/27 GLBs, SkyDome, GLSL Water, Instanced Grass, GPU Weather/Sparks, IBL & HDR Bloom`
+  );
+
+  // Trigger combat slash, mounts (Warhorse & Sky-Drake), weather rain, sparks, ice/vfx bursts & marquee/order pings
   if (game.villagers[0]) {
     game.villagers[0].swingAnim = 0.25;
     game.villagers[0].comboStep = 2;
     game.villagers[0].bender = 'fire';
     game.villagers[0].mountType = 'warhorse';
+    game.villagers[0].hitFlash = 0.12;
   }
   if (game.villagers[1]) {
     game.villagers[1].mountType = 'drake';
     game.villagers[1].z = 16;
     game.villagers[1]._tumbleAngle = 1.4;
   }
+  game.weatherMode = 1;
+  game.clashSparks.push({ x: game.cam.x, y: game.cam.y, color: '#facc15', life: 0.3 });
   game._physicsEngine.spawnIcePatch(game.cam.x, game.cam.y, 38);
   game._physicsEngine.spawnBlenderVfx('earth_pillar', game.cam.x + 20, game.cam.y, 1.1);
   game._physicsEngine.spawnBlenderVfx('tsunami_wave', game.cam.x - 20, game.cam.y, 1.1);
   game.keysDown.add('q');
   game.keysDown.add('r');
-  game.lightingMode = 2; // Night with dynamic 3D PointLights
+  game.lightingMode = 2; // Starlit Night with HDR Bloom & Stars
   game.render();
+  const bloomBoostedAtNight = r3d.bloomPass.strength > 0.6 && r3d.skyDome.uniforms.uStarIntensity.value > 0.8;
+  const grassCount = r3d.grassSystem.mesh.count;
+  const weatherVis = r3d.weatherSparks.weatherPoints.visible;
+  // Toggle Bloom OFF -> falls back to direct renderer.render, plus test 3D marquee & order ping
+  game.toggle3DBloom();
   game.toggle3DDuelPreset();
   game.lightingMode = 0;
   game.render();
+  game.toggle3DBloom(); // back ON
+  game.weatherMode = 0;
   game.keysDown.clear();
-  game._renderer3d.handle3DClick(640, 360, false);
+  r3d.handle3DClick(640, 360, true);
+  const marqueePicked = r3d.selectUnitsInMarquee(0, 0, 1280, 720);
 
   const exited3d = !(await game.toggle3DMode());
   assert(
-    threeRenderCalls >= 2 && threeNaNs === 0 && exited3d && game.mode3D === false,
-    `3D Blender WebGL mode rendered ${threeRenderCalls} frames (Day/Night/DuelCam/Combat/VFX) with 0 NaNs and toggled cleanly back to 2.5D`
+    composerRenderCalls >= 1 && threeRenderCalls >= 1 && bloomBoostedAtNight && grassCount > 0 && weatherVis && r3d.orderPings3D.length > 0 && marqueePicked > 0 && threeNaNs === 0 && exited3d && game.mode3D === false,
+    `3D Next-Gen mode rendered Bloom+Direct frames (grass=${grassCount}, marquee=${marqueePicked}, orderPings=${r3d.orderPings3D.length}) with 0 NaNs and toggled cleanly back to 2.5D`
   );
 }
 

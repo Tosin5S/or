@@ -272,6 +272,7 @@ export const uiMethods = {
             else if (k === 'p') this.togglePause();
             else if (k === 'v') this.toggle3DMode();
             else if (k === 'c' && this.mode3D) this.toggle3DDuelPreset();
+            else if (k === 'b' && this.mode3D) this.toggle3DBloom();
             else if (k === 'g') this.toggleGlobeMode();
             else if (k === 'f') this.toggleCameraFollow();
             else if (k === 'l') this.toggleBoxSelectMode();
@@ -936,6 +937,14 @@ export const uiMethods = {
             this.updateInspector();
         }
         this._renderer3d.toggleDuelCameraPreset();
+    },
+
+    toggle3DBloom() {
+        if (!this._renderer3d) return;
+        const enabled = this._renderer3d.toggleBloom();
+        const lbl = document.getElementById('blender3dBloomLabel');
+        if (lbl) lbl.textContent = enabled ? 'Bloom: ON' : 'Bloom: OFF';
+        this.showBanner('✨', `3D HDR Bloom Post-Processing: ${enabled ? 'ON' : 'OFF'}`);
     },
 
     toggleGlobeMode() {
