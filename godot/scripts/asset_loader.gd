@@ -193,3 +193,20 @@ func make_radial_light_texture(size: int = 256) -> Texture2D:
 	gtex.gradient = grad
 	_light_tex = gtex
 	return _light_tex
+
+func load_glb_node(glb_filename: String) -> Node3D:
+	## Load one of One Ring's 27 shared Blender `.glb` models (with embedded glTF animations!)
+	## directly into Godot 4 3D with zero asset duplication.
+	if base_dir.is_empty() or glb_filename.is_empty():
+		return null
+	var full := base_dir.path_join("models").path_join(glb_filename)
+	if not FileAccess.file_exists(full):
+		return null
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_file(full, state) != OK:
+		return null
+	var root := doc.generate_scene(state)
+	if root is Node3D:
+		return root
+	return null

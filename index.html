@@ -10,8 +10,8 @@
     <script type="importmap">
     {
         "imports": {
-            "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+            "three": "https://cdn.jsdelivr.net/npm/three@0.174.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.174.0/examples/jsm/"
         }
     }
     </script>
@@ -187,10 +187,32 @@
             </div>
 
             <!-- 3D BLENDER WEBGL CAMERA CONTROLS HINT BAR -->
-            <div id="blender3dHintBar" class="hidden self-center hud-interactive stone-panel rounded-xl px-3 py-1 border border-amber-400/60 flex items-center gap-2 text-[10px] text-amber-100 shadow-xl">
-                <span class="font-bold text-amber-300">🧊 3D Blender Mode</span>
-                <span class="text-stone-300">Right-Drag / Q·E: Orbit • R·T: Tilt • Scroll: Zoom • Click: Select/Command • V: 2.5D</span>
+            <div id="blender3dHintBar" class="hidden self-center hud-interactive stone-panel rounded-xl px-3 py-1 border border-amber-400/60 flex flex-wrap items-center justify-center gap-2 text-[10px] text-amber-100 shadow-xl">
+                <span class="font-bold text-amber-300">🧊 3D Three.js Mode</span>
+                <span class="text-stone-300">Left-Drag: Squad Box • Right-Click: Order • Right-Drag / Q·E: Orbit • Mid-Drag / WASD: Pan • R·T: Tilt • V: 2.5D</span>
                 <button onclick="game.toggle3DDuelPreset()" class="ring-btn px-2 py-0.5 rounded text-[10px] font-bold text-yellow-200">⚔️ 3D Duel Cam (C)</button>
+                <button onclick="game.toggle3DBloom()" class="stone-btn px-2 py-0.5 rounded text-[10px] font-bold text-amber-200">✨ <span id="blender3dBloomLabel">Bloom: ON</span> (B)</button>
+                <button onclick="game.toggle3DSolarCycle()" class="stone-btn px-2 py-0.5 rounded text-[10px] font-bold text-orange-200">☀️ <span id="blender3dSolarLabel">Solar: OFF</span></button>
+                <button onclick="game.togglePhotoMode()" class="stone-btn px-2 py-0.5 rounded text-[10px] font-bold text-sky-200">📷 Photo (F2)</button>
+            </div>
+
+            <!-- SOVEREIGN SAGA QUEST & TACTICAL FORMATIONS RIBBON -->
+            <div class="self-center hud-interactive stone-panel rounded-xl px-2.5 py-1 border border-amber-500/40 flex flex-wrap items-center justify-center gap-1.5 text-[10px] shadow-lg">
+                <span class="text-amber-300 font-bold">📜 Saga:</span>
+                <span id="sagaQuestText" class="text-stone-200">Chapter I: Found the Imperial Core — Construct 4 player buildings (+120🪙)</span>
+                <span class="text-stone-600">|</span>
+                <button onclick="game.cycleFormation()" class="stone-btn px-2 py-0.5 rounded font-bold text-emerald-200" title="Cycle Tactical Army Formation">
+                    <span id="formationBtnText">🛡️ Phalanx Wall</span>
+                </button>
+                <button onclick="game.cycleStance()" class="stone-btn px-2 py-0.5 rounded font-bold text-sky-200" title="Cycle Squad Engagement Stance">
+                    <span id="stanceBtnText">⚔️ Aggressive</span>
+                </button>
+                <span class="text-stone-400">Groups:</span>
+                <button onclick="game.recallControlGroup(1)" class="stone-btn px-1.5 py-0.5 rounded font-bold text-amber-200" title="Ctrl+1 Bind / Shift+1 Recall">①(<span id="ctrlGrp1Count">0</span>)</button>
+                <button onclick="game.recallControlGroup(2)" class="stone-btn px-1.5 py-0.5 rounded font-bold text-amber-200" title="Ctrl+2 Bind / Shift+2 Recall">②(<span id="ctrlGrp2Count">0</span>)</button>
+                <button onclick="game.recallControlGroup(3)" class="stone-btn px-1.5 py-0.5 rounded font-bold text-amber-200" title="Ctrl+3 Bind / Shift+3 Recall">③(<span id="ctrlGrp3Count">0</span>)</button>
+                <button onclick="game.recallControlGroup(4)" class="stone-btn px-1.5 py-0.5 rounded font-bold text-amber-200" title="Ctrl+4 Bind / Shift+4 Recall">④(<span id="ctrlGrp4Count">0</span>)</button>
+                <button onclick="game.togglePhotoMode()" class="stone-btn px-2 py-0.5 rounded font-bold text-fuchsia-200" title="Freeze & Orbit Cinematic Photo Mode (F2)">📷 Photo</button>
             </div>
 
             <!-- POPUP PANEL 1: ECONOMY, PERSONAL WALLETS & IMPERIAL TAXATION -->
@@ -435,6 +457,18 @@
                 </div>
 
                 <div id="unitActionGroup" class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                    <button onclick="game.castHeroAbility('blink')" class="ring-btn px-2 py-1 rounded-lg text-[10px] font-bold text-yellow-200 border-yellow-300 shrink-0" title="Hero t101s Blink-Dash Cleave with Golden Afterimages">
+                        ⚡ Blink Slash <span id="heroCd_blink" class="text-rose-300"></span>
+                    </button>
+                    <button onclick="game.castHeroAbility('earth')" class="ring-btn px-2 py-1 rounded-lg text-[10px] font-bold text-orange-200 border-orange-400 shrink-0" title="Erupt Blender Earth Pillar & Launch Foes">
+                        🪨 Earth Pillar <span id="heroCd_earth" class="text-rose-300"></span>
+                    </button>
+                    <button onclick="game.castHeroAbility('tsunami')" class="ring-btn px-2 py-1 rounded-lg text-[10px] font-bold text-sky-200 border-sky-400 shrink-0" title="Unleash Tsunami Crest & Low-Friction Ice Patch">
+                        🌊 Tsunami Ice <span id="heroCd_tsunami" class="text-rose-300"></span>
+                    </button>
+                    <button onclick="game.castHeroAbility('drake')" class="ring-btn px-2 py-1 rounded-lg text-[10px] font-bold text-rose-200 border-rose-400 shrink-0" title="Call or Dismount Hero t101s's Crimson Sky-Drake">
+                        🐉 Call Drake <span id="heroCd_drake" class="text-rose-300"></span>
+                    </button>
                     <button onclick="game.toggleRingOnSelected()" class="ring-btn px-2 py-1 rounded-lg text-[10px] font-bold text-yellow-200 border-yellow-300 shrink-0">
                         💍 <span id="ringToggleBtnText">Remove Ring</span>
                     </button>
@@ -489,6 +523,12 @@
                 </div>
             </div>
         </div>
+    </div>
+    <!-- HUD-FREE CINEMATIC PHOTO MODE FLOATING BAR (F2) -->
+    <div id="photoModeBar" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-50 stone-panel rounded-xl px-3.5 py-2 border border-amber-400/70 flex items-center gap-2.5 text-xs text-amber-100 shadow-2xl">
+        <span class="font-bold text-amber-300">📷 Cinematic Photo Mode (Paused — Orbit / Zoom Freely!)</span>
+        <button onclick="game.captureScreenshot()" class="ring-btn px-2.5 py-1 rounded-lg font-bold text-yellow-200">📸 Save PNG</button>
+        <button onclick="game.togglePhotoMode()" class="stone-btn px-2.5 py-1 rounded-lg font-bold text-rose-200">✖ Exit (F2 / Esc)</button>
     </div>
     <script type="module" src="src/main.js"></script>
 </body>

@@ -272,6 +272,9 @@ export const uiMethods = {
             else if (k === 'p') this.togglePause();
             else if (k === 'v') this.toggle3DMode();
             else if (k === 'c' && this.mode3D) this.toggle3DDuelPreset();
+            else if (k === 'b' && this.mode3D) this.toggle3DBloom();
+            else if (k === 'm') this.toggleMusic();
+            else if (k === 'f2') { e.preventDefault(); this.togglePhotoMode(); }
             else if (k === 'g') this.toggleGlobeMode();
             else if (k === 'f') this.toggleCameraFollow();
             else if (k === 'l') this.toggleBoxSelectMode();
@@ -279,9 +282,16 @@ export const uiMethods = {
             else if (k === '=' || k === '+') this.zoomByStep(1.25);
             else if (k === '-') this.zoomByStep(0.8);
             else if (k === 'escape') {
+                if (this.photoMode) this.togglePhotoMode();
                 hideOtherPanels(null);
                 const census = document.getElementById('oneRingCensusPanel');
                 if (census) census.style.display = 'none';
+            } else if ((e.ctrlKey || e.metaKey) && k >= '1' && k <= '4') {
+                e.preventDefault();
+                this._tactics?.bindControlGroup?.(this, parseInt(k, 10));
+            } else if (e.shiftKey && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4')) {
+                e.preventDefault();
+                this._tactics?.recallControlGroup?.(this, parseInt(e.code.replace('Digit', ''), 10));
             } else if (k >= '1' && k <= '6') {
                 const cont = CONTINENTS[parseInt(k, 10) - 1];
                 if (cont) {
@@ -531,22 +541,36 @@ export const uiMethods = {
             }
         }
     
-        selectedUnits.forEach((u, idx) => {
-            const angle = (idx / Math.max(1, selectedUnits.length)) * Math.PI * 2;
-            const radius = idx === 0 ? 0 : 28 + (idx % 4) * 16;
-            u.directOrderTimer = 14.0;
-            u.thoughtBubble = tappedEnemy ? '⚔️ Charging!' : '🫡 Moving!';
-            u.thoughtTimer = 2.5;
-            if (tappedEnemy) {
+        if (tappedEnemy) {
+            selectedUnits.forEach((u) => {
+                u.directOrderTimer = 14.0;
+                u.thoughtBubble = '⚔️ Charging!';
+                u.thoughtTimer = 2.5;
                 u.targetEntity = tappedEnemy;
                 u.targetX = tappedEnemy.x;
                 u.targetY = tappedEnemy.y;
-            } else {
+            });
+        } else if (selectedUnits.length > 0 && this._tactics) {
+            const lead = selectedUnits[0];
+            const heading = Math.atan2(wp.y - lead.y, wrapDX(lead.x, wp.x));
+            this._tactics.assignFormationTargets(selectedUnits, wp.x, wp.y, heading);
+            selectedUnits.forEach((u) => {
+                u.directOrderTimer = 14.0;
+                u.thoughtBubble = '🫡 Formation!';
+                u.thoughtTimer = 2.5;
+            });
+        } else {
+            selectedUnits.forEach((u, idx) => {
+                const angle = (idx / Math.max(1, selectedUnits.length)) * Math.PI * 2;
+                const radius = idx === 0 ? 0 : 28 + (idx % 4) * 16;
+                u.directOrderTimer = 14.0;
+                u.thoughtBubble = '🫡 Moving!';
+                u.thoughtTimer = 2.5;
                 u.targetEntity = null;
                 u.targetX = wrapX(wp.x + Math.cos(angle) * radius);
                 u.targetY = Math.max(1340, Math.min(WORLD_H - 180, wp.y + Math.sin(angle) * radius * 0.6));
-            }
-        });
+            });
+        }
     
         // Controlled Blood-Puppets obey t101s's orders
         if (hero) {
@@ -938,6 +962,81 @@ export const uiMethods = {
         this._renderer3d.toggleDuelCameraPreset();
     },
 
+    toggle3DBloom() {
+        if (!this._renderer3d) return;
+        const enabled = this._renderer3d.toggleBloom();
+        const lbl = document.getElementById('blender3dBloomLabel');
+        if (lbl) lbl.textContent = enabled ? 'Bloom: ON' : 'Bloom: OFF';
+        this.showBanner('✨', `3D HDR Bloom Post-Processing: ${enabled ? 'ON' : 'OFF'}`);
+    },
+
+    toggle3DSolarCycle() {
+        this.autoSolarCycle = !this.autoSolarCycle;
+        if (this._renderer3d) this._renderer3d.autoSolarCycle = this.autoSolarCycle;
+        const lbl = document.getElementById('blender3dSolarLabel');
+        if (lbl) lbl.textContent = this.autoSolarCycle ? 'Solar: ON' : 'Solar: OFF';
+        this.showBanner('☀️', `Continuous 3D Solar Day/Night Arc: ${this.autoSolarCycle ? 'ON' : 'OFF'}`);
+    },
+
+    cycleFormation() {
+        return this._tactics?.cycleFormation?.(this) || 'phalanx';
+    },
+
+    cycleStance() {
+        return this._tactics?.cycleStance?.(this) || 'aggressive';
+    },
+
+    recallControlGroup(slot) {
+        return this._tactics?.recallControlGroup?.(this, slot) || 0;
+    },
+
+    castHeroAbility(key) {
+        return this._tactics?.castHeroAbility?.(this, key) || false;
+    },
+
+    togglePhotoMode() {
+        this.photoMode = !this.photoMode;
+        if (this.photoMode) {
+            this._prePhotoSimSpeed = this.simSpeed || 1;
+            this.simSpeed = 0;
+        } else {
+            this.simSpeed = this._prePhotoSimSpeed ?? 1;
+        }
+        this.updateSimSpeedHUD();
+        if (typeof document !== 'undefined') {
+            const hudLayer = document.querySelector('.hud-layer');
+            if (hudLayer) {
+                if (this.photoMode) hudLayer.classList.add('hidden');
+                else hudLayer.classList.remove('hidden');
+            }
+            const photoBar = document.getElementById('photoModeBar');
+            if (photoBar) {
+                if (this.photoMode) photoBar.classList.remove('hidden');
+                else photoBar.classList.add('hidden');
+            }
+        }
+        if (!this.photoMode) this.showBanner('📷', 'Exited Cinematic Photo Mode');
+        return this.photoMode;
+    },
+
+    captureScreenshot() {
+        try {
+            const activeCanvas = (this.mode3D && this._renderer3d?.canvas) ? this._renderer3d.canvas : this.canvas;
+            if (!activeCanvas || typeof activeCanvas.toDataURL !== 'function') return null;
+            if (this.mode3D && this._renderer3d) this._renderer3d.render(this);
+            const dataUrl = activeCanvas.toDataURL('image/png');
+            if (typeof document !== 'undefined') {
+                const a = document.createElement('a');
+                a.href = dataUrl;
+                a.download = `one-ring-${this.mode3D ? '3d' : '25d'}-${Date.now()}.png`;
+                a.click?.();
+            }
+            return dataUrl;
+        } catch (_e) {
+            return null;
+        }
+    },
+
     toggleGlobeMode() {
         this.globeMode = !this.globeMode;
         if (this._renderer3d) {
@@ -1001,9 +1100,13 @@ export const uiMethods = {
 
     toggleMusic() {
         this.musicEnabled = !this.musicEnabled;
+        this.sfx.musicEnabled = this.musicEnabled;
         const el = document.getElementById('musicBtnText');
         if (el) el.textContent = `Music ${this.musicEnabled ? 'ON' : 'OFF'}`;
-        if (this.musicEnabled) this.sfx.play('kalimba');
+        if (this.musicEnabled) {
+            this.sfx.play('kalimba');
+            this.showBanner('🎵', 'Adaptive Medieval Harp, War Drums & Spatial Ambience ON (M to toggle)');
+        }
     },
 
     showBanner(icon, text) {

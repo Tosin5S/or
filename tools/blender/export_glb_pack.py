@@ -78,37 +78,53 @@ def main():
     os.makedirs(models_dir, exist_ok=True)
     manifest = {"version": 1, "generator": "OneRing Blender 3D GLB Pack", "models": {}}
 
-    def save_model(key, filename):
+    def save_model(key, filename, anim_clips=None):
         out_path = os.path.join(models_dir, filename)
-        export_scene_to_glb(out_path)
+        export_scene_to_glb(out_path, anim_clips=anim_clips)
         sz = os.path.getsize(out_path)
-        manifest["models"][key] = {"file": filename, "bytes": sz}
-        print(f"[OneRing 3D GLB] Exported {key} -> {filename} ({sz // 1024} KB)")
+        manifest["models"][key] = {"file": filename, "bytes": sz, "clips": [c[0] for c in (anim_clips or [])]}
+        print(f"[OneRing 3D GLB] Exported {key} -> {filename} ({sz // 1024} KB, {len(anim_clips or [])} clips)")
 
-    # 1. Articulated Warrior / Bender Fighter Rig + 4 Archetypes
+    # 1. Articulated Warrior / Bender Fighter Rig + 4 Archetypes with embedded Idle/Walk/Attack clips
     scene = reset_scene()
     joints, _meshes, _masks = build_heroic_fighter_rig(scene)
     apply_combat_pose(joints, "idle", 0, 4)
-    save_model("warrior", "warrior.glb")
+    warrior_clips = [
+        ("Idle", 6.0, 5, lambda f, n, j=joints: apply_combat_pose(j, "idle", f % 4, 4)),
+        ("Walk", 10.0, 7, lambda f, n, j=joints: apply_combat_pose(j, "walk", f % 6, 6)),
+        ("Attack", 12.0, 6, lambda f, n, j=joints: apply_combat_pose(j, "attack", f, n)),
+    ]
+    save_model("warrior", "warrior.glb", warrior_clips)
 
     for arch_key in ("hero_t101s", "archer", "fire_bender", "mystic_bender"):
         reset_scene()
         ajoints, _ameshes, _amasks = build_archetype_rig(arch_key)
         apply_archetype_pose(arch_key, ajoints, "idle", 0, 4)
-        save_model(f"arch_{arch_key}", f"arch_{arch_key}.glb")
+        arch_clips = [
+            ("Idle", 6.0, 5, lambda f, n, k=arch_key, j=ajoints: apply_archetype_pose(k, j, "idle", f % 4, 4)),
+            ("Walk", 10.0, 7, lambda f, n, k=arch_key, j=ajoints: apply_archetype_pose(k, j, "walk", f % 6, 6)),
+            ("Attack", 12.0, 6, lambda f, n, k=arch_key, j=ajoints: apply_archetype_pose(k, j, "attack", f, n)),
+        ]
+        save_model(f"arch_{arch_key}", f"arch_{arch_key}.glb", arch_clips)
 
-    # 2. All 4 Prehistoric World Bosses + Heroic Mounts
+    # 2. All 4 Prehistoric World Bosses + Heroic Mounts with embedded Walk/Gallop/Wingbeat clips
     for boss_key in ("mammoth", "magma_behemoth", "leviathan", "thunder_roc"):
         reset_scene()
         _tt, parts = build_boss(boss_key)
         animate_boss(boss_key, parts, 0, 6)
-        save_model(f"boss_{boss_key}", f"boss_{boss_key}.glb")
+        boss_clips = [
+            ("Walk", 8.0, 7, lambda f, n, k=boss_key, p=parts: animate_boss(k, p, f % 6, 6)),
+        ]
+        save_model(f"boss_{boss_key}", f"boss_{boss_key}.glb", boss_clips)
 
     for m_key in ("warhorse", "drake"):
         reset_scene()
         mparts, _mmeshes = build_mount_rig(m_key)
         animate_mount(m_key, mparts, 0, 6)
-        save_model(f"mount_{m_key}", f"mount_{m_key}.glb")
+        mount_clips = [
+            ("Gallop", 10.0, 7, lambda f, n, k=m_key, p=mparts: animate_mount(k, p, f % 6, 6)),
+        ]
+        save_model(f"mount_{m_key}", f"mount_{m_key}.glb", mount_clips)
 
     # 3. Core 3D Architectural Buildings (reset 45-deg iso root rotation so buildings align cleanly in 3D)
     for b_type in (

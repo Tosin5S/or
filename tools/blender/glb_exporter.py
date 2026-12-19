@@ -83,11 +83,14 @@ def _extract_material(mat, used_extensions):
     return out
 
 
-def export_scene_to_glb(out_path, root_objects=None):
+def export_scene_to_glb(out_path, root_objects=None, anim_clips=None):
     """
     Export all visible MESH & EMPTY objects in the current Blender scene
-    (preserving exact parent-child node hierarchy and object names!) to a
-    spec-compliant glTF 2.0 binary `.glb` file.
+    (preserving exact parent-child node hierarchy, object names, and optional
+    embedded glTF 2.0 keyframe AnimationClips!) to a spec-compliant `.glb` file.
+
+    anim_clips: optional list of (clip_name, fps, frame_count, pose_fn) tuples.
+      pose_fn(frame_idx, frame_count) mutates Blender object transforms per frame.
     """
     scene = bpy.context.scene
     bpy.context.view_layer.update()
@@ -295,6 +298,84 @@ def export_scene_to_glb(out_path, root_objects=None):
                 node_dict["mesh"] = m_idx
         nodes.append(node_dict)
 
+    # Optional embedded glTF 2.0 keyframe AnimationClips (Idle / Walk / Attack / Gallop)
+    animations = []
+    if anim_clips:
+        for clip_name, fps, frame_count, pose_fn in anim_clips:
+            n_frames = max(2, int(frame_count))
+            times = [round(f / max(1.0, float(fps)), 5) for f in range(n_frames)]
+            node_trans = {idx: [] for idx in range(len(all_objs))}
+            node_rots = {idx: [] for idx in range(len(all_objs))}
+
+            for f_idx in range(n_frames):
+                pose_fn(f_idx, n_frames)
+                bpy.context.view_layer.update()
+                for obj_idx, obj in enumerate(all_objs):
+                    if obj.parent and obj.parent in obj_to_node_idx:
+                        local_m = obj.parent.matrix_world.inverted() @ obj.matrix_world
+                    else:
+                        local_m = obj.matrix_world.copy()
+                    gltf_m = _C @ local_m @ _C_INV
+                    t, q, _s = gltf_m.decompose()
+                    node_trans[obj_idx].append((float(t.x), float(t.y), float(t.z)))
+                    node_rots[obj_idx].append((float(q.x), float(q.y), float(q.z), float(q.w)))
+
+            # Write shared keyframe timestamp accessor for this clip
+            time_bytes = struct.pack(f"<{len(times)}f", *times)
+            bv_time = append_bin(time_bytes)
+            acc_time = len(accessors)
+            accessors.append(
+                {
+                    "bufferView": bv_time,
+                    "componentType": 5126,
+                    "count": len(times),
+                    "type": "SCALAR",
+                    "min": [times[0]],
+                    "max": [times[-1]],
+                }
+            )
+
+            channels = []
+            samplers = []
+            for obj_idx in range(len(all_objs)):
+                t_seq = node_trans[obj_idx]
+                r_seq = node_rots[obj_idx]
+                t_changed = any(
+                    abs(a[k] - t_seq[0][k]) > 1e-4 for a in t_seq[1:] for k in range(3)
+                )
+                r_changed = any(
+                    abs(a[k] - r_seq[0][k]) > 1e-4 for a in r_seq[1:] for k in range(4)
+                )
+                if t_changed:
+                    flat_t = [v for tup in t_seq for v in tup]
+                    bv_t = append_bin(struct.pack(f"<{len(flat_t)}f", *flat_t))
+                    acc_t = len(accessors)
+                    accessors.append({"bufferView": bv_t, "componentType": 5126, "count": len(t_seq), "type": "VEC3"})
+                    s_idx = len(samplers)
+                    samplers.append({"input": acc_time, "interpolation": "LINEAR", "output": acc_t})
+                    channels.append({"sampler": s_idx, "target": {"node": obj_idx, "path": "translation"}})
+                if r_changed:
+                    # Ensure quaternion hemisphere continuity across consecutive frames
+                    fixed_r = [r_seq[0]]
+                    for q_cur in r_seq[1:]:
+                        q_prev = fixed_r[-1]
+                        dot = sum(q_cur[k] * q_prev[k] for k in range(4))
+                        fixed_r.append(tuple(-v for v in q_cur) if dot < 0.0 else q_cur)
+                    flat_r = [v for tup in fixed_r for v in tup]
+                    bv_r = append_bin(struct.pack(f"<{len(flat_r)}f", *flat_r))
+                    acc_r = len(accessors)
+                    accessors.append({"bufferView": bv_r, "componentType": 5126, "count": len(fixed_r), "type": "VEC4"})
+                    s_idx = len(samplers)
+                    samplers.append({"input": acc_time, "interpolation": "LINEAR", "output": acc_r})
+                    channels.append({"sampler": s_idx, "target": {"node": obj_idx, "path": "rotation"}})
+
+            if channels:
+                animations.append({"name": clip_name, "channels": channels, "samplers": samplers})
+
+        # Restore frame 0 of first clip as clean default rest pose
+        anim_clips[0][3](0, max(2, int(anim_clips[0][2])))
+        bpy.context.view_layer.update()
+
     bin_padded = _pad4(bytes(bin_chunks), b"\x00")
     gltf = {
         "asset": {"version": "2.0", "generator": "OneRing Zero-Numpy Blender GLB Exporter"},
@@ -307,6 +388,8 @@ def export_scene_to_glb(out_path, root_objects=None):
         "bufferViews": buffer_views,
         "buffers": [{"byteLength": len(bin_padded)}],
     }
+    if animations:
+        gltf["animations"] = animations
     if used_extensions:
         gltf["extensionsUsed"] = sorted(used_extensions)
 

@@ -5,6 +5,8 @@ import {
     getContinuousElevationAt, getTerrainSlopeAt
 } from './constants.js';
 import { TribalAudioEngine } from './audio.js';
+import { TacticalCommandEngine } from './tactics.js';
+import { SovereignSagaEngine } from './saga.js';
 import { uiMethods } from './ui.js';
 import { rendererMethods } from './renderer.js';
 
@@ -23,6 +25,11 @@ export class PrehistoricPlanetaryGame {
         this.minimapCanvas = document.getElementById('minimapCanvas');
         this.minimapCtx = this.minimapCanvas ? this.minimapCanvas.getContext('2d') : null;
         this.sfx = new TribalAudioEngine();
+        this._tactics = new TacticalCommandEngine();
+        this._saga = new SovereignSagaEngine();
+        this.totalEnemyKills = 0;
+        this.photoMode = false;
+        this.autoSolarCycle = false;
         this.spatialGrid = new SpatialGrid(260);
 
         this.resources = { food: 520, wood: 460, stone: 380, gold: 320, weapons: 28 };
@@ -52,6 +59,7 @@ export class PrehistoricPlanetaryGame {
         } catch (e) {}
         this.keysDown = new Set();
         this.musicEnabled = false;
+        this.sfx.musicEnabled = false;
         this.musicBeatTimer = 0;
 
         this.cam = {
@@ -1953,6 +1961,7 @@ export class PrehistoricPlanetaryGame {
     recordUnitKill(killer, victim, cause, isEnemyVictim = true) {
         if (!victim || victim._deadHandled) return;
         victim.hp = 0;
+        if (isEnemyVictim) this.totalEnemyKills = (this.totalEnemyKills || 0) + 1;
         if (killer) {
             killer.kills = (killer.kills || 0) + 1;
             if (isEnemyVictim) {
@@ -2048,9 +2057,14 @@ export class PrehistoricPlanetaryGame {
             }
         }
 
-        target.hp -= dmg;
+        const defMitigation = Math.max(0.55, 1 - (target._formationDefense || 0));
+        const finalDmg = Math.max(1, Math.round(dmg * defMitigation));
+        target.hp -= finalDmg;
         target.hitFlash = 0.18;
-        if (u.hasOneRing || u.comboStep === 2 || dmg >= 36) {
+        if (this.mode3D && this._renderer3d && typeof this._renderer3d.spawnDamagePopup3D === 'function') {
+            this._renderer3d.spawnDamagePopup3D(target.x, target.y, `-${finalDmg}`, u.hasOneRing ? '#facc15' : '#fda4af');
+        }
+        if (u.hasOneRing || u.comboStep === 2 || finalDmg >= 36) {
             u._hitStopTimer = Math.max(u._hitStopTimer || 0, 0.055);
             target._hitStopTimer = Math.max(target._hitStopTimer || 0, 0.062);
             if (u.comboStep === 2 || u.hasOneRing) {
@@ -2063,7 +2077,8 @@ export class PrehistoricPlanetaryGame {
                 u.hasOneRing ? 0.026 : 0.015
             );
         }
-        const kbForce = (u.hasOneRing ? 240 : 145) * (u.comboStep === 2 ? 1.4 : 1.0);
+        const chargeMult = 1 + (u._formationCharge || 0);
+        const kbForce = (u.hasOneRing ? 240 : 145) * (u.comboStep === 2 ? 1.4 : 1.0) * chargeMult;
         this.applyKnockback(target, u.x, u.y, kbForce);
 
         if (target.hp <= 0) {
@@ -2524,14 +2539,13 @@ export class PrehistoricPlanetaryGame {
             this.spatialGrid.insert(b);
         }
 
-        // Procedural Kalimba & War-Drum Beat
-        if (this.musicEnabled) {
-            this.musicBeatTimer -= dt;
-            if (this.musicBeatTimer <= 0) {
-                this.musicBeatTimer = 0.55;
-                this.sfx.play('kalimba');
-            }
-        }
+        // Adaptive Web Audio Soundtrack, Spatial Ambience & Slow-Mo Audio Filter
+        this.sfx.musicEnabled = this.musicEnabled;
+        this.sfx.updateAdaptiveAudio(this, dt);
+
+        // Tactical RTS Cooldowns/Stances & Sovereign Saga Quests / Warlord Doctrines
+        this._tactics?.step?.(this, dt);
+        this._saga?.step?.(this, dt);
 
         // Periodic Imperial Tax Collection Every 8 Seconds
         this.globalTaxTimer -= dt;

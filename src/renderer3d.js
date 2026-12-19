@@ -19,6 +19,13 @@ import {
   getEarthTerrainAt,
   getContinuousElevationAt,
 } from './constants.js';
+import {
+  createAtmosphericSkyDome,
+  createReflectiveWaterMaterial,
+  createInstancedGrassSystem,
+  createWeatherAndSparksSystem,
+  initPostProcessingAndIBL,
+} from './renderer3d_fx.js';
 
 const WORLD_SCALE = 0.08; // 100 world units = 8 Three.js meters
 const TERRAIN_SPAN = 190; // meters across dynamic heightfield patch
@@ -99,11 +106,24 @@ export class Three3DWorldRenderer {
 
     this.THREE = opts.THREE || null;
     this.GLTFLoader = opts.GLTFLoader || null;
+    this._opts = opts || {};
 
     this.canvas = null;
     this.renderer = null;
     this.scene = null;
     this.camera = null;
+
+    // Next-Gen Post-Processing, IBL, Sky, Water, Instanced Grass & GPU Particles
+    this.bloomEnabled = true;
+    this.composer = null;
+    this.bloomPass = null;
+    this.skyDome = null;
+    this.waterFX = null;
+    this.grassSystem = null;
+    this.weatherSparks = null;
+    this.orderPings3D = [];
+    this._marqueeEl = null;
+    this._projVec = null;
 
     // Free-orbit & Hero Duel camera parameters
     this.yaw = 0.0;          // radians around Y (0 = North-up classic RTS view)
@@ -119,10 +139,16 @@ export class Three3DWorldRenderer {
     this._downX = 0;
     this._downY = 0;
 
-    // Loaded Blender GLB prototype templates
+    // Loaded Blender GLB prototype templates & embedded AnimationClips
     this.templates = new Map();
+    this.clipBank = new Map();
     this.modelsLoadedCount = 0;
     this.modelsTotalCount = Object.keys(MODEL_FILES).length;
+    this.autoSolarCycle = false;
+    this._solarPhase = 0.25; // 0=dawn, 0.25=noon, 0.5=sunset, 0.75=midnight
+    this._lastFrameTime = 0;
+    this.damagePopups3D = [];
+    this._popupLayerEl = null;
 
     // Live scene pools
     this.unitPool = new Map();
@@ -210,6 +236,7 @@ export class Three3DWorldRenderer {
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
         antialias: true,
+        preserveDrawingBuffer: true,
         powerPreference: 'high-performance',
       });
       this.renderer.setPixelRatio(Math.min(2, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1));
@@ -283,20 +310,48 @@ export class Three3DWorldRenderer {
       this.terrainMesh.receiveShadow = true;
       this.scene.add(this.terrainMesh);
 
-      // Shimmering Translucent 3D Water Plane (River + Seas)
-      const waterGeo = new THREE.PlaneGeometry(TERRAIN_SPAN * 1.1, TERRAIN_SPAN * 1.1, 1, 1);
+      // Custom GLSL Reflective 3D Water Plane (River + Seas with animated waves, Fresnel & wake foam)
+      this.waterFX = createReflectiveWaterMaterial(THREE);
+      const waterSeg = this.waterFX ? 44 : 1;
+      const waterGeo = new THREE.PlaneGeometry(TERRAIN_SPAN * 1.1, TERRAIN_SPAN * 1.1, waterSeg, waterSeg);
       waterGeo.rotateX(-Math.PI / 2);
-      this.waterMat = new THREE.MeshStandardMaterial({
-        color: 0x0c74a8,
-        roughness: 0.16,
-        metalness: 0.35,
-        transparent: true,
-        opacity: 0.82,
-      });
+      this.waterMat = this.waterFX
+        ? this.waterFX.material
+        : new THREE.MeshStandardMaterial({
+            color: 0x0c74a8,
+            roughness: 0.16,
+            metalness: 0.35,
+            transparent: true,
+            opacity: 0.82,
+          });
       this.waterMesh = new THREE.Mesh(waterGeo, this.waterMat);
       this.waterMesh.position.y = -0.32;
       this.waterMesh.receiveShadow = true;
       this.scene.add(this.waterMesh);
+
+      // Procedural GLSL Atmospheric Sky Dome (gradient + sun/moon halo + twinkling night stars)
+      this.skyDome = createAtmosphericSkyDome(THREE);
+      if (this.skyDome && this.skyDome.mesh) {
+        this.scene.add(this.skyDome.mesh);
+      }
+
+      // GPU InstancedMesh 3D Grass & Golden Crop Field (single draw call, unit-parting waves!)
+      this.grassSystem = createInstancedGrassSystem(THREE, 520);
+      if (this.grassSystem && this.grassSystem.mesh) {
+        this.scene.add(this.grassSystem.mesh);
+      }
+
+      // 3D GPU Weather Storm (Rain/Snow/Embers) & Live Combat Sparks Points
+      this.weatherSparks = createWeatherAndSparksSystem(THREE);
+      if (this.weatherSparks) {
+        this.scene.add(this.weatherSparks.weatherPoints, this.weatherSparks.sparkPoints);
+      }
+
+      // HDR Post-Processing Bloom + Metallic IBL Reflections (graceful fallback when unavailable)
+      const postFX = await initPostProcessingAndIBL(this.renderer, this.scene, this.camera, THREE, w, h, this._opts);
+      this.composer = postFX.composer;
+      this.bloomPass = postFX.bloomPass;
+      this.envTexture = postFX.envTexture;
 
       // Shared lightweight geometries for VFX, rings, arrows & bridges
       this._sharedGeos = {
@@ -327,6 +382,26 @@ export class Three3DWorldRenderer {
       this._groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
       this._ndc = new THREE.Vector2();
       this._hitPt = new THREE.Vector3();
+      this._projVec = new THREE.Vector3();
+
+      // Lightweight DOM overlay for Left-Drag 3D RTS Squad Marquee Selection
+      if (typeof document !== 'undefined' && document.body) {
+        this._marqueeEl = document.getElementById('blender3dMarquee');
+        if (!this._marqueeEl) {
+          this._marqueeEl = document.createElement('div');
+          this._marqueeEl.id = 'blender3dMarquee';
+          this._marqueeEl.style.cssText =
+            'position:fixed;pointer-events:none;z-index:12;display:none;border:2px solid #4ade80;background:rgba(74,222,128,0.16);border-radius:4px;box-shadow:0 0 14px rgba(74,222,128,0.45);';
+          document.body.appendChild(this._marqueeEl);
+        }
+        this._popupLayerEl = document.getElementById('blender3dPopups');
+        if (!this._popupLayerEl) {
+          this._popupLayerEl = document.createElement('div');
+          this._popupLayerEl.id = 'blender3dPopups';
+          this._popupLayerEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:11;overflow:hidden;';
+          document.body.appendChild(this._popupLayerEl);
+        }
+      }
 
       this._bindCanvasEvents();
       this._loadAllBlenderGLBs();
@@ -360,6 +435,9 @@ export class Three3DWorldRenderer {
               }
             });
             this.templates.set(key, root);
+            if (Array.isArray(gltf.animations) && gltf.animations.length > 0) {
+              this.clipBank.set(key, gltf.animations);
+            }
             this.modelsLoadedCount++;
             // Clear pooled placeholders for this category so fresh GLB clones spawn immediately
             if (key === 'warrior' || key.startsWith('arch_') || key.startsWith('boss_') || key.startsWith('mount_')) this._clearPool(this.unitPool, this.unitsGroup);
@@ -398,12 +476,12 @@ export class Three3DWorldRenderer {
       this._downX = e.clientX;
       this._downY = e.clientY;
       this._dragMoved = false;
-      if (e.button === 2 || e.shiftKey) {
+      if (e.button === 2) {
         this._dragMode = 'orbit';
-      } else if (e.button === 1) {
+      } else if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
         this._dragMode = 'pan';
       } else if (e.button === 0) {
-        this._dragMode = 'pan';
+        this._dragMode = 'marquee';
       }
       if (typeof this.canvas.setPointerCapture === 'function') {
         try { this.canvas.setPointerCapture(e.pointerId); } catch (_err) {}
@@ -423,6 +501,16 @@ export class Three3DWorldRenderer {
       if (this._dragMode === 'orbit') {
         this.targetYaw -= dx * 0.0075;
         this.targetPitch = Math.max(0.24, Math.min(1.32, this.targetPitch + dy * 0.006));
+      } else if (this._dragMode === 'marquee' && this._dragMoved && this._marqueeEl) {
+        const left = Math.min(this._downX, e.clientX);
+        const top = Math.min(this._downY, e.clientY);
+        const width = Math.abs(e.clientX - this._downX);
+        const height = Math.abs(e.clientY - this._downY);
+        this._marqueeEl.style.display = 'block';
+        this._marqueeEl.style.left = `${left}px`;
+        this._marqueeEl.style.top = `${top}px`;
+        this._marqueeEl.style.width = `${width}px`;
+        this._marqueeEl.style.height = `${height}px`;
       } else if (this._dragMode === 'pan' && this._dragMoved && this.game?.cam) {
         const cam = this.game.cam;
         cam.followSelected = false;
@@ -440,9 +528,13 @@ export class Three3DWorldRenderer {
     on(this.canvas, 'pointerup', (e) => {
       if (!this.active) return;
       const wasClick = !this._dragMoved;
+      const wasMarquee = this._dragMode === 'marquee' && this._dragMoved;
       const isRight = e.button === 2;
       this._dragMode = null;
-      if (wasClick) {
+      if (this._marqueeEl) this._marqueeEl.style.display = 'none';
+      if (wasMarquee) {
+        this.selectUnitsInMarquee(this._downX, this._downY, e.clientX, e.clientY);
+      } else if (wasClick) {
         this.handle3DClick(e.clientX, e.clientY, isRight);
       }
     });
@@ -478,6 +570,14 @@ export class Three3DWorldRenderer {
     const wx = wrapX(this.game.cam.x + this._hitPt.x / WORLD_SCALE);
     const wy = Math.max(1320, Math.min(WORLD_H - 160, this.game.cam.y + this._hitPt.z / WORLD_SCALE));
 
+    // Spawn pulsing 3D tactical Ground Order Ping on command clicks
+    const clickedEnemy = Array.isArray(this.game.enemies) && this.game.enemies.some(
+      (en) => en && (en.hp ?? 0) > 0 && Math.hypot(wrapDX(wx, en.x), en.y - wy) < (en.isBoss ? 54 : 34)
+    );
+    if (isForceCommand || (this.game.selectedIds && this.game.selectedIds.length > 0)) {
+      this.spawnOrderPing3D(wx, wy, clickedEnemy ? 0xf43f5e : 0x4ade80);
+    }
+
     // Convert world (wx, wy) back to virtual 2D screen coordinates for One Ring's handleWorldTap
     const cw = this.game.canvas.width || 1280;
     const ch = this.game.canvas.height || 720;
@@ -488,12 +588,106 @@ export class Three3DWorldRenderer {
     }
   }
 
+  spawnOrderPing3D(wx, wy, colorHex = 0x4ade80) {
+    if (this.orderPings3D.length >= 12) this.orderPings3D.shift();
+    this.orderPings3D.push({ x: wrapX(wx), y: wy, colorHex, life: 0.65, maxLife: 0.65 });
+  }
+
+  selectUnitsInMarquee(x1, y1, x2, y2) {
+    if (!this.camera || !this.canvas || !this.game || !Array.isArray(this.game.villagers)) return 0;
+    const rect = this.canvas.getBoundingClientRect();
+    const minX = Math.min(x1, x2);
+    const maxX = Math.max(x1, x2);
+    const minY = Math.min(y1, y2);
+    const maxY = Math.max(y1, y2);
+    const picked = [];
+
+    for (const u of this.game.villagers) {
+      if (!u || (u.hp ?? 0) <= 0) continue;
+      const entry = this.unitPool.get(u.id);
+      if (!entry || !entry.root) continue;
+      const v = this._projVec;
+      v.set(entry.root.position.x, entry.root.position.y + 1.0, entry.root.position.z);
+      if (typeof v.project === 'function') {
+        v.project(this.camera);
+        if (v.z < -1 || v.z > 1) continue;
+        const px = rect.left + (v.x * 0.5 + 0.5) * Math.max(1, rect.width);
+        const py = rect.top + (-v.y * 0.5 + 0.5) * Math.max(1, rect.height);
+        if (px >= minX && px <= maxX && py >= minY && py <= maxY) {
+          picked.push(u.id);
+        }
+      }
+    }
+
+    if (picked.length > 0) {
+      this.game.selectedIds = picked;
+      if (typeof this.game.updateInspector === 'function') this.game.updateInspector();
+      if (typeof this.game.showBanner === 'function') {
+        this.game.showBanner('🛡️', `Selected ${picked.length} Unit(s) in 3D Formation`);
+      }
+    }
+    return picked.length;
+  }
+
+  spawnDamagePopup3D(wx, wy, text, color = '#facc15') {
+    if (!this.active || !text) return;
+    if (this.damagePopups3D.length >= 16) {
+      const old = this.damagePopups3D.shift();
+      if (old?.el && old.el.parentNode) old.el.parentNode.removeChild(old.el);
+    }
+    let el = null;
+    if (this._popupLayerEl && typeof document !== 'undefined') {
+      el = document.createElement('div');
+      el.textContent = text;
+      el.style.cssText = `position:absolute;font:800 13px Inter,sans-serif;color:${color};text-shadow:0 2px 6px rgba(0,0,0,0.92);transform:translate(-50%,-50%);white-space:nowrap;`;
+      this._popupLayerEl.appendChild(el);
+    }
+    this.damagePopups3D.push({ x: wrapX(wx), y: wy, z: 2.2, text, color, life: 0.95, maxLife: 0.95, el });
+  }
+
+  _updateDamagePopups3D(game, dt) {
+    if (!this.damagePopups3D.length) return;
+    const rect = this.canvas?.getBoundingClientRect?.() || { left: 0, top: 0, width: 1280, height: 720 };
+    for (let i = this.damagePopups3D.length - 1; i >= 0; i--) {
+      const p = this.damagePopups3D[i];
+      p.life -= dt;
+      p.z += dt * 1.9;
+      if (p.life <= 0) {
+        if (p.el && p.el.parentNode) p.el.parentNode.removeChild(p.el);
+        this.damagePopups3D.splice(i, 1);
+        continue;
+      }
+      if (p.el && this._projVec && typeof this._projVec.project === 'function') {
+        const dx = wrapDX(game.cam.x, p.x) * WORLD_SCALE;
+        const dz = (p.y - game.cam.y) * WORLD_SCALE;
+        const gy = this.sampleGroundHeight(p.x, p.y) + p.z;
+        this._projVec.set(dx, gy, dz).project(this.camera);
+        if (this._projVec.z >= -1 && this._projVec.z <= 1) {
+          const sx = rect.left + (this._projVec.x * 0.5 + 0.5) * Math.max(1, rect.width);
+          const sy = rect.top + (-this._projVec.y * 0.5 + 0.5) * Math.max(1, rect.height);
+          p.el.style.left = `${sx.toFixed(1)}px`;
+          p.el.style.top = `${sy.toFixed(1)}px`;
+          p.el.style.opacity = Math.max(0, Math.min(1, p.life / p.maxLife)).toFixed(2);
+        } else {
+          p.el.style.opacity = '0';
+        }
+      }
+    }
+  }
+
+  toggleBloom() {
+    this.bloomEnabled = !this.bloomEnabled;
+    return this.bloomEnabled;
+  }
+
   setActive(flag) {
     this.active = Boolean(flag);
     if (this.canvas) {
       if (this.active) this.canvas.classList.remove('hidden');
       else this.canvas.classList.add('hidden');
     }
+    if (!this.active && this._marqueeEl) this._marqueeEl.style.display = 'none';
+    if (!this.active && this._popupLayerEl) this._popupLayerEl.innerHTML = '';
     const hint = typeof document !== 'undefined' ? document.getElementById('blender3dHintBar') : null;
     if (hint) {
       if (this.active) hint.classList.remove('hidden');
@@ -528,6 +722,9 @@ export class Three3DWorldRenderer {
   resize(w, h) {
     if (!this.renderer || !this.camera || w <= 0 || h <= 0) return;
     this.renderer.setSize(w, h, false);
+    if (this.composer && typeof this.composer.setSize === 'function') {
+      this.composer.setSize(w, h);
+    }
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -544,8 +741,8 @@ export class Three3DWorldRenderer {
     const woLight = game._worldOrder?.lightingMode;
     const lm = game.lightingMode || 0;
     const isBlood = lm === 3 || (game.greatCometTimer || 0) > 0;
-    const isNight = lm === 2 || woLight === 'night';
-    const isSunset = lm === 1 || woLight === 'dusk';
+    let isNight = lm === 2 || woLight === 'night';
+    let isSunset = lm === 1 || woLight === 'dusk';
 
     let skyHex = 0x87b8de;
     let fogDensity = 0.0046;
@@ -554,7 +751,23 @@ export class Three3DWorldRenderer {
     let hemiIntensity = 0.95;
     let sunPos = [36, 62, 28];
 
-    if (isBlood) {
+    if (this.autoSolarCycle || game.autoSolarCycle) {
+      // Smooth continuous Day -> Golden Sunset -> Starlit Night -> Dawn solar orbit!
+      this._solarPhase = (this._solarPhase + 0.0022) % 1.0;
+      const ang = this._solarPhase * Math.PI * 2;
+      const elev = Math.sin(ang); // +1 noon, 0 horizon, -1 midnight
+      sunPos = [Math.cos(ang) * 62, Math.max(10, elev * 64 + 14), Math.sin(ang * 0.5) * 28];
+      if (elev > 0.35) {
+        isNight = false; isSunset = false;
+        skyHex = 0x87b8de; sunHex = 0xfff1d6; sunIntensity = 2.15; hemiIntensity = 0.95; fogDensity = 0.0046;
+      } else if (elev > -0.15) {
+        isNight = false; isSunset = true;
+        skyHex = 0xd97742; sunHex = 0xff9a44; sunIntensity = 1.85; hemiIntensity = 0.70; fogDensity = 0.0056;
+      } else {
+        isNight = true; isSunset = false;
+        skyHex = 0x0b152a; sunHex = 0x7da4e0; sunIntensity = 0.60; hemiIntensity = 0.36; fogDensity = 0.0076;
+      }
+    } else if (isBlood) {
       skyHex = 0x3b1219;
       fogDensity = 0.0072;
       sunHex = 0xf43f5e;
@@ -588,6 +801,79 @@ export class Three3DWorldRenderer {
     this.sunLight.intensity = sunIntensity;
     this.sunLight.position.set(sunPos[0], sunPos[1], sunPos[2]);
     this.hemiLight.intensity = hemiIntensity;
+
+    // Sync Procedural Sky Dome, HDR Bloom strength & Metallic IBL intensity
+    const sunLen = Math.hypot(sunPos[0], sunPos[1], sunPos[2]) || 1;
+    const sdx = sunPos[0] / sunLen;
+    const sdy = sunPos[1] / sunLen;
+    const sdz = sunPos[2] / sunLen;
+    if (this.skyDome && this.skyDome.uniforms) {
+      const su = this.skyDome.uniforms;
+      su.uTime.value = game.time || 0;
+      su.uSunDir.value.set(sdx, sdy, sdz);
+      su.uSunColor.value.setHex(sunHex);
+      if (this.autoSolarCycle || game.autoSolarCycle) {
+      // Smooth continuous Day -> Golden Sunset -> Starlit Night -> Dawn solar orbit!
+      this._solarPhase = (this._solarPhase + 0.0022) % 1.0;
+      const ang = this._solarPhase * Math.PI * 2;
+      const elev = Math.sin(ang); // +1 noon, 0 horizon, -1 midnight
+      sunPos = [Math.cos(ang) * 62, Math.max(10, elev * 64 + 14), Math.sin(ang * 0.5) * 28];
+      if (elev > 0.35) {
+        skyHex = 0x87b8de; sunHex = 0xfff1d6; sunIntensity = 2.15; hemiIntensity = 0.95; fogDensity = 0.0046;
+      } else if (elev > -0.15) {
+        skyHex = 0xd97742; sunHex = 0xff9a44; sunIntensity = 1.85; hemiIntensity = 0.70; fogDensity = 0.0056;
+      } else {
+        skyHex = 0x0b152a; sunHex = 0x7da4e0; sunIntensity = 0.60; hemiIntensity = 0.36; fogDensity = 0.0076;
+      }
+    } else if (isBlood) {
+        su.uTopColor.value.setHex(0x16050c);
+        su.uHorizonColor.value.setHex(0x6b1525);
+        su.uBottomColor.value.setHex(0x2b0a12);
+        su.uStarIntensity.value = 0.75;
+        su.uBloodFactor.value = 1.0;
+      } else if (isNight) {
+        su.uTopColor.value.setHex(0x030714);
+        su.uHorizonColor.value.setHex(0x112244);
+        su.uBottomColor.value.setHex(0x071022);
+        su.uStarIntensity.value = 1.0;
+        su.uBloodFactor.value = 0.0;
+      } else if (isSunset) {
+        su.uTopColor.value.setHex(0x243b6b);
+        su.uHorizonColor.value.setHex(0xf28c4b);
+        su.uBottomColor.value.setHex(0x66382b);
+        su.uStarIntensity.value = 0.15;
+        su.uBloodFactor.value = 0.0;
+      } else {
+        su.uTopColor.value.setHex(0x1e60b8);
+        su.uHorizonColor.value.setHex(0x9fd3f5);
+        su.uBottomColor.value.setHex(0x4b705b);
+        su.uStarIntensity.value = 0.0;
+        su.uBloodFactor.value = 0.0;
+      }
+    }
+    if (this.waterFX && this.waterFX.uniforms) {
+      const wu = this.waterFX.uniforms;
+      wu.uTime.value = game.time || 0;
+      wu.uSunDir.value.set(sdx, sdy, sdz);
+      wu.uSunColor.value.setHex(sunHex);
+      wu.uSkyColor.value.setHex(skyHex);
+      wu.uFogColor.value.setHex(skyHex);
+      wu.uFogDensity.value = fogDensity;
+      wu.uRiverCenterZ.value = (RIVER_Y - game.cam.y) * WORLD_SCALE;
+      const g0 = Array.isArray(game.warGalleys) ? game.warGalleys[0] : null;
+      const g1 = Array.isArray(game.warGalleys) ? game.warGalleys[1] : null;
+      if (g0) wu.uWake0.value.set(wrapDX(game.cam.x, g0.x) * WORLD_SCALE, 0, (g0.y - game.cam.y) * WORLD_SCALE);
+      else wu.uWake0.value.set(9999, 0, 9999);
+      if (g1) wu.uWake1.value.set(wrapDX(game.cam.x, g1.x) * WORLD_SCALE, 0, (g1.y - game.cam.y) * WORLD_SCALE);
+      else wu.uWake1.value.set(9999, 0, 9999);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.strength = isBlood ? 0.85 : isNight ? 0.78 : isSunset ? 0.56 : 0.36;
+      this.bloomPass.threshold = isNight || isBlood ? 0.62 : 0.80;
+    }
+    if ('environmentIntensity' in this.scene) {
+      this.scene.environmentIntensity = isNight ? 0.32 : isBlood ? 0.42 : isSunset ? 0.58 : 0.74;
+    }
 
     // Update dynamic fire / hearth / One Ring 3D PointLights
     const emitters = [];
@@ -843,6 +1129,24 @@ export class Three3DWorldRenderer {
     trailCore.visible = false;
     root.add(trailCore);
 
+    // 3D Floating Billboard HP Bar (shown for Hero t101s, World Bosses, Selected & Damaged units)
+    const hpGroup = new THREE.Group();
+    hpGroup.position.set(0, u.isBoss ? 4.4 : (wantMount ? 3.9 : 2.75), 0);
+    const hpBgMat = this._getSharedMat('hpBg', () => new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide }));
+    const hpBg = new THREE.Mesh(this._sharedGeos.box, hpBgMat);
+    const barW = u.isBoss ? 2.8 : 1.35;
+    hpBg.scale.set(barW, 0.18, 0.05);
+    hpGroup.add(hpBg);
+    const hpFillMat = new THREE.MeshBasicMaterial({
+      color: isEnemy ? 0xef4444 : (u.hasOneRing ? 0xfacc15 : 0x22c55e),
+      side: THREE.DoubleSide,
+    });
+    const hpFill = new THREE.Mesh(this._sharedGeos.box, hpFillMat);
+    hpFill.scale.set(barW * 0.94, 0.12, 0.07);
+    hpGroup.add(hpFill);
+    hpGroup.visible = false;
+    root.add(hpGroup);
+
     // Cache articulated joint references for 60fps 3D combat animation
     const joints = {};
     for (const jName of ['RootPelvis', 'Torso', 'HeadJoint', 'ShoulderR', 'SwordJoint', 'ShoulderL', 'HipR', 'HipL', 'CapeJoint', 'Head', 'Trunk', 'ArmR', 'ArmL', 'WingR', 'WingL']) {
@@ -850,16 +1154,47 @@ export class Three3DWorldRenderer {
       if (found) joints[jName] = found;
     }
 
+    // Optional Three.js AnimationMixer driven by embedded Blender glTF AnimationClips!
+    let mixer = null;
+    const actions = {};
+    const clips = this.clipBank.get(wantModel);
+    if (clips && clips.length > 0 && typeof THREE.AnimationMixer === 'function') {
+      mixer = new THREE.AnimationMixer(model);
+      for (const clip of clips) {
+        const act = mixer.clipAction(clip);
+        actions[clip.name] = act;
+      }
+      const def = actions.Idle || actions.Walk || Object.values(actions)[0];
+      if (def) def.play();
+    }
+
     this.unitsGroup.add(root);
-    const entry = { root, model, mountModel, mountJoints, joints, selRing, auraRing, auraMat, slashArc, slashMat, trailCore, trailCoreMat, modelKey: wantModel, mountKey: wantMount, factionColor, seen: true };
+    const entry = { root, model, mountModel, mountJoints, joints, mixer, actions, activeClip: 'Idle', selRing, auraRing, auraMat, slashArc, slashMat, trailCore, trailCoreMat, hpGroup, hpFill, hpBarW: barW * 0.94, modelKey: wantModel, mountKey: wantMount, factionColor, seen: true };
     this.unitPool.set(u.id, entry);
     return entry;
   }
 
-  _animateUnit3D(entry, u, game, tSec) {
+  _animateUnit3D(entry, u, game, tSec, frameDt = 0.016) {
     const j = entry.joints;
     const speed = Math.hypot(u.vx || 0, u.vy || 0);
     const idSeed = (u.id || 0) * 0.73;
+
+    // Step embedded Blender glTF AnimationMixer clips (Idle / Walk / Attack) when present
+    if (entry.mixer && entry.actions) {
+      const wantClip = (u.swingAnim || 0) > 0.06 && entry.actions.Attack
+        ? 'Attack'
+        : speed > 5 && entry.actions.Walk
+        ? 'Walk'
+        : entry.actions.Idle
+        ? 'Idle'
+        : entry.activeClip;
+      if (wantClip !== entry.activeClip && entry.actions[wantClip]) {
+        if (entry.actions[entry.activeClip]) entry.actions[entry.activeClip].fadeOut?.(0.14);
+        entry.actions[wantClip].reset?.().fadeIn?.(0.14).play?.();
+        entry.activeClip = wantClip;
+      }
+      entry.mixer.update(frameDt);
+    }
 
     if (u.isBoss) {
       const phase = tSec * 3.5 + idSeed;
@@ -1021,10 +1356,13 @@ export class Three3DWorldRenderer {
         entry.root.scale.set(baseSc * sqX, baseSc * sqY, baseSc * sqX);
 
         entry.selRing.visible = selectedSet.has(u.id);
-        const hasAura = Boolean(u.hasOneRing || u.bender || u.controlledByRing);
+        const isHitFlash = (u.hitFlash || 0) > 0.02;
+        const hasAura = Boolean(u.hasOneRing || u.bender || u.controlledByRing || isHitFlash);
         entry.auraRing.visible = hasAura;
         if (hasAura) {
-          const aCol = u.hasOneRing
+          const aCol = isHitFlash
+            ? 0xffffff
+            : u.hasOneRing
             ? 0xfacc15
             : u.controlledByRing
             ? 0xf43f5e
@@ -1038,8 +1376,21 @@ export class Three3DWorldRenderer {
           entry.auraMat.color.setHex(aCol);
           entry.auraRing.rotation.z = tSec * 2.2;
         }
+        // Update 3D Floating Billboard HP Bar
+        if (entry.hpGroup && entry.hpFill) {
+          const maxHp = Math.max(1, u.maxHp || 100);
+          const ratio = Math.max(0, Math.min(1, (u.hp ?? maxHp) / maxHp));
+          const showHp = ratio < 0.99 || u.isBoss || u.hasOneRing || selectedSet.has(u.id);
+          entry.hpGroup.visible = showHp;
+          if (showHp) {
+            entry.hpGroup.rotation.y = this.yaw - targetRotY;
+            const fw = Math.max(0.04, entry.hpBarW * ratio);
+            entry.hpFill.scale.x = fw;
+            entry.hpFill.position.x = -(entry.hpBarW - fw) * 0.5;
+          }
+        }
 
-        this._animateUnit3D(entry, u, game, tSec);
+        this._animateUnit3D(entry, u, game, tSec, this._frameDt || 0.016);
       }
     }
 
@@ -1461,6 +1812,75 @@ export class Three3DWorldRenderer {
       }
     }
 
+    // 8. Live 3D Waving Citadel / Tower / Galley Banners (synced to Verlet _bannerNodes!)
+    const draw3DBanner = (nodes, anchorX, anchorY, poleH, colHex) => {
+      if (!Array.isArray(nodes) || nodes.length < 3 || this.vfxUsed >= 205) return;
+      const dxW = wrapDX(camX, anchorX);
+      const dyW = anchorY - camY;
+      if (Math.abs(dxW) > 950 || Math.abs(dyW) > 950) return;
+      const gy = this.sampleGroundHeight(anchorX, anchorY);
+      const topY = gy + poleH;
+      const pole = this._acquireVfxMesh(this._sharedGeos.box, 0x78716c);
+      pole.position.set(dxW * WORLD_SCALE, gy + poleH * 0.5, dyW * WORLD_SCALE);
+      pole.scale.set(0.09, poleH, 0.09);
+      for (let bi = 1; bi < nodes.length && this.vfxUsed < 215; bi++) {
+        const seg = this._acquireVfxMesh(this._sharedGeos.box, colHex, colHex, 0.94);
+        const nx = (dxW + wrapDX(anchorX, nodes[bi].x)) * WORLD_SCALE;
+        const nz = (dyW + (nodes[bi].y - anchorY) * 0.5) * WORLD_SCALE;
+        seg.position.set(nx, topY - 0.35 - bi * 0.06, nz);
+        seg.scale.set(0.62, 0.52 * (1 - bi * 0.14), 0.10);
+        seg.rotation.y = Math.sin(tSec * 6.0 + bi) * 0.25;
+      }
+    };
+    if (Array.isArray(game.buildings)) {
+      for (const b of game.buildings) {
+        if (!b || b._collapsed || !b._bannerNodes) continue;
+        const isEnemyB = b.owner === 'enemy' || (typeof b.owner === 'number' && b.owner !== 0);
+        const colHex = isEnemyB ? 0xdc2626 : 0x2563eb;
+        const pH = b.type === 'wonder' ? 6.2 : (b.type === 'town_center' || b.type === 'tower' ? 5.0 : 3.8);
+        draw3DBanner(b._bannerNodes, b.x + 12, b.y, pH, colHex);
+      }
+    }
+    if (Array.isArray(game.warGalleys)) {
+      for (const g of game.warGalleys) {
+        if (!g || !g._bannerNodes) continue;
+        draw3DBanner(g._bannerNodes, g.x, g.y, 3.6, 0xe11d48);
+      }
+    }
+
+    // 9. 3D Chain-Lightning Arcs & Waterbending Source Streams
+    if (pe) {
+      for (const arc of pe.chainLightningArcs || []) {
+        if (this.vfxUsed >= 225) break;
+        const x1 = wrapDX(camX, arc.x1) * WORLD_SCALE;
+        const z1 = (arc.y1 - camY) * WORLD_SCALE;
+        const x2 = wrapDX(camX, arc.x2) * WORLD_SCALE;
+        const z2 = (arc.y2 - camY) * WORLD_SCALE;
+        const dist = Math.hypot(x2 - x1, z2 - z1) || 0.5;
+        const m = this._acquireVfxMesh(this._sharedGeos.box, 0xe0f2fe, 0x38bdf8, 0.92);
+        m.position.set((x1 + x2) * 0.5, this.sampleGroundHeight(arc.x1, arc.y1) + 1.4, (z1 + z2) * 0.5);
+        m.scale.set(0.14, 0.14, dist);
+        m.rotation.y = Math.atan2(x2 - x1, z2 - z1);
+      }
+    }
+
+    // 10. 3D Tactical Ground Order Pings (Move = Emerald, Attack = Crimson)
+    for (let i = this.orderPings3D.length - 1; i >= 0; i--) {
+      const ping = this.orderPings3D[i];
+      ping.life -= 0.016;
+      if (ping.life <= 0) {
+        this.orderPings3D.splice(i, 1);
+        continue;
+      }
+      if (this.vfxUsed >= 235) continue;
+      const t = 1 - ping.life / ping.maxLife;
+      const dxW = wrapDX(camX, ping.x);
+      const dyW = ping.y - camY;
+      const m = this._acquireVfxMesh(this._sharedGeos.vortexRing, ping.colorHex, ping.colorHex, Math.max(0.12, 1 - t));
+      m.position.set(dxW * WORLD_SCALE, this.sampleGroundHeight(ping.x, ping.y) + 0.25, dyW * WORLD_SCALE);
+      m.scale.setScalar(0.6 + t * 2.4);
+    }
+
     for (let i = this.vfxUsed; i < this.vfxMeshPool.length; i++) {
       this.vfxMeshPool[i].visible = false;
     }
@@ -1501,13 +1921,22 @@ export class Three3DWorldRenderer {
   render(game) {
     if (!this.active || !this.initialized || !this.renderer || !game) return;
     const tSec = game.time || 0;
+    this._frameDt = Math.max(0.004, Math.min(0.05, tSec - (this._lastFrameTime || 0) || 0.016));
+    this._lastFrameTime = tSec;
     this._updateLightingAndSky(game);
     this._updateTerrain(game);
     this._syncUnits(game, tSec);
     this._syncBuildings(game, tSec);
     this._syncPropsAndShips(game, tSec);
     this._syncVFX3D(game, tSec);
+    if (this.grassSystem) this.grassSystem.update(game, (x, y) => this.sampleGroundHeight(x, y), tSec);
+    if (this.weatherSparks) this.weatherSparks.update(game, (x, y) => this.sampleGroundHeight(x, y), tSec);
     this._updateCamera3D(game);
-    this.renderer.render(this.scene, this.camera);
+    this._updateDamagePopups3D(game, this._frameDt);
+    if (this.bloomEnabled && this.composer && typeof this.composer.render === 'function') {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 }
