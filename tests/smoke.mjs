@@ -898,6 +898,11 @@ game.cam.zoom = 1.04;
     ConeGeometry: class extends Geo {},
     TorusGeometry: class extends Geo {},
     PMREMGenerator: class { fromScene() { return { texture: { isTexture: true } }; } dispose() {} },
+    AnimationMixer: class {
+      constructor() { this.updated = 0; }
+      clipAction() { return { play() { return this; }, reset() { return this; }, fadeIn() { return this; }, fadeOut() { return this; } }; }
+      update() { this.updated++; }
+    },
     BufferAttribute: class {
       constructor(arr, itemSize) { this.array = arr; this.itemSize = itemSize; this.count = arr.length / itemSize; }
       setXYZ(i, x, y, z) { chkNum(x); chkNum(y); chkNum(z); this.array[i * 3] = x; this.array[i * 3 + 1] = y; this.array[i * 3 + 2] = z; }
@@ -945,7 +950,10 @@ game.cam.zoom = 1.04;
       } else {
         root.add(new Mesh(new Geo(4), new Mat({ name: 'FactionRoof' }), 'Body'));
       }
-      onLoad({ scene: root });
+      const animations = (url.includes('warrior.glb') || url.includes('arch_'))
+        ? [{ name: 'Idle' }, { name: 'Walk' }, { name: 'Attack' }]
+        : [];
+      onLoad({ scene: root, animations });
     }
   }
 
@@ -1000,21 +1008,27 @@ game.cam.zoom = 1.04;
   const bloomBoostedAtNight = r3d.bloomPass.strength > 0.6 && r3d.skyDome.uniforms.uStarIntensity.value > 0.8;
   const grassCount = r3d.grassSystem.mesh.count;
   const weatherVis = r3d.weatherSparks.weatherPoints.visible;
-  // Toggle Bloom OFF -> falls back to direct renderer.render, plus test 3D marquee & order ping
+  // Toggle Bloom OFF -> falls back to direct renderer.render, plus test Solar Cycle, Damage Popups, Photo Mode, 3D marquee & order ping
   game.toggle3DBloom();
+  game.toggle3DSolarCycle();
   game.toggle3DDuelPreset();
+  r3d.spawnDamagePopup3D(game.cam.x, game.cam.y, '-85 ⚡', '#facc15');
   game.lightingMode = 0;
   game.render();
+  const solarMoved = r3d._solarPhase !== 0.25 && r3d.damagePopups3D.length > 0;
+  game.toggle3DSolarCycle();
   game.toggle3DBloom(); // back ON
   game.weatherMode = 0;
   game.keysDown.clear();
   r3d.handle3DClick(640, 360, true);
   const marqueePicked = r3d.selectUnitsInMarquee(0, 0, 1280, 720);
+  const photoOn = game.togglePhotoMode();
+  const photoOff = !game.togglePhotoMode();
 
   const exited3d = !(await game.toggle3DMode());
   assert(
-    composerRenderCalls >= 1 && threeRenderCalls >= 1 && bloomBoostedAtNight && grassCount > 0 && weatherVis && r3d.orderPings3D.length > 0 && marqueePicked > 0 && threeNaNs === 0 && exited3d && game.mode3D === false,
-    `3D Next-Gen mode rendered Bloom+Direct frames (grass=${grassCount}, marquee=${marqueePicked}, orderPings=${r3d.orderPings3D.length}) with 0 NaNs and toggled cleanly back to 2.5D`
+    composerRenderCalls >= 1 && threeRenderCalls >= 1 && bloomBoostedAtNight && solarMoved && grassCount > 0 && weatherVis && r3d.orderPings3D.length > 0 && marqueePicked > 0 && photoOn && photoOff && threeNaNs === 0 && exited3d && game.mode3D === false,
+    `3D Next-Gen mode rendered Bloom+Direct+Mixer+Solar+Popups+Photo (grass=${grassCount}, marquee=${marqueePicked}) with 0 NaNs and toggled cleanly back to 2.5D`
   );
 }
 
@@ -1066,6 +1080,68 @@ game.cam.zoom = 1.04;
   game.villagers = game.villagers.filter(v => v !== skater && v !== walkerNormal);
   game.enemies = game.enemies.filter(e => e !== f2);
   assert(hasBanners && hasGrass && rainWorked && canvasNaNs === 0, `Verlet citadel banners, parted grass waves (${pe.grassTufts.size} tufts), and rainstorm physics render with 0 Canvas NaNs (steam Δ=${pe.smokePuffs.filter(p => p.isSteam).length - prevSteam})`);
+}
+
+// 30. Tactical RTS Formations, Stances, Control Groups & Hero t101s Ability Bar
+{
+  const squad = game.villagers.slice(0, 6);
+  game.selectedIds = squad.map(u => u.id);
+  const bound = game._tactics.bindControlGroup(game, 1);
+  game.selectedIds = [];
+  const recalled = game.recallControlGroup(1);
+  const f1 = game.cycleFormation();
+  const s1 = game.cycleStance();
+  const slotsWedge = game._tactics.computeFormationSlots(squad, 900, 2320, 0, 'wedge');
+  const slotsPhalanx = game._tactics.computeFormationSlots(squad, 900, 2320, 0, 'phalanx');
+  const slotsLoose = game._tactics.computeFormationSlots(squad, 900, 2320, 0, 'loose');
+  const slotsRing = game._tactics.computeFormationSlots(squad, 900, 2320, 0, 'ring_guard');
+  const allSlotsFinite = [...slotsWedge, ...slotsPhalanx, ...slotsLoose, ...slotsRing].every(sl => Number.isFinite(sl.x) && Number.isFinite(sl.y));
+
+  const blinkOk = game.castHeroAbility('blink');
+  const earthOk = game.castHeroAbility('earth');
+  const waveOk = game.castHeroAbility('tsunami');
+  const drakeOk = game.castHeroAbility('drake');
+  assert(
+    bound === squad.length && recalled === squad.length && f1 === 'wedge' && s1 === 'defensive' && allSlotsFinite && blinkOk && earthOk && waveOk && drakeOk,
+    `Tactical RTS formations (4 layouts), stances, control groups (${recalled} units) & Hero t101s abilities work cleanly`
+  );
+}
+
+// 31. Adaptive Web Audio Combat Intensity & Slow-Mo Low-Pass Filter
+{
+  const prevMusic = game.musicEnabled;
+  game.musicEnabled = true;
+  if (game.villagers[0]) game.villagers[0].swingAnim = 0.35;
+  game._physicsEngine.timeDilationTimer = 0.15;
+  game._physicsEngine.timeDilationScale = 0.22;
+  game.sfx.updateAdaptiveAudio(game, 0.05);
+  const muffledHz = game.sfx._lastFilterHz;
+  const intensityHigh = game.sfx.combatIntensity > 0;
+  game._physicsEngine.timeDilationTimer = 0;
+  game._physicsEngine.timeDilationScale = 1.0;
+  game.sfx.updateAdaptiveAudio(game, 0.05);
+  const restoredHz = game.sfx._lastFilterHz;
+  game.musicEnabled = prevMusic;
+  assert(
+    intensityHigh && muffledHz < 1000 && restoredHz >= 15000,
+    `Adaptive Web Audio tracks combat intensity & sweeps slow-mo low-pass filter (${muffledHz}Hz -> ${restoredHz}Hz)`
+  );
+}
+
+// 32. Sovereign Saga Quests & Coordinated Warlord AI Doctrines
+{
+  const goldBefore = game.resources.gold;
+  const doneBefore = game._saga.completedIds.size;
+  game.totalEnemyKills = Math.max(game.totalEnemyKills || 0, 10);
+  if (game.villagers[0]) game.equipOneRing(game.villagers[0], 'Saga test', true);
+  game._saga._checkTimer = 0;
+  game._saga.step(game, 0.05);
+  const completedCount = game._saga.completedIds.size;
+  const raidInfo = game._saga.dispatchCoordinatedWarlordRaid(game);
+  assert(
+    completedCount > doneBefore && game.resources.gold > goldBefore && raidInfo && raidInfo.count >= 2,
+    `Sovereign Saga awards quest chapter rewards (${completedCount} done, +${game.resources.gold - goldBefore}g) & dispatches Warlord ${raidInfo?.doctrine}`
+  );
 }
 
 log(`\n=== SMOKE SUITE: ${passed} passed, ${failed} failed ===`);

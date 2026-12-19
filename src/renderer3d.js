@@ -139,10 +139,16 @@ export class Three3DWorldRenderer {
     this._downX = 0;
     this._downY = 0;
 
-    // Loaded Blender GLB prototype templates
+    // Loaded Blender GLB prototype templates & embedded AnimationClips
     this.templates = new Map();
+    this.clipBank = new Map();
     this.modelsLoadedCount = 0;
     this.modelsTotalCount = Object.keys(MODEL_FILES).length;
+    this.autoSolarCycle = false;
+    this._solarPhase = 0.25; // 0=dawn, 0.25=noon, 0.5=sunset, 0.75=midnight
+    this._lastFrameTime = 0;
+    this.damagePopups3D = [];
+    this._popupLayerEl = null;
 
     // Live scene pools
     this.unitPool = new Map();
@@ -230,6 +236,7 @@ export class Three3DWorldRenderer {
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
         antialias: true,
+        preserveDrawingBuffer: true,
         powerPreference: 'high-performance',
       });
       this.renderer.setPixelRatio(Math.min(2, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1));
@@ -387,6 +394,13 @@ export class Three3DWorldRenderer {
             'position:fixed;pointer-events:none;z-index:12;display:none;border:2px solid #4ade80;background:rgba(74,222,128,0.16);border-radius:4px;box-shadow:0 0 14px rgba(74,222,128,0.45);';
           document.body.appendChild(this._marqueeEl);
         }
+        this._popupLayerEl = document.getElementById('blender3dPopups');
+        if (!this._popupLayerEl) {
+          this._popupLayerEl = document.createElement('div');
+          this._popupLayerEl.id = 'blender3dPopups';
+          this._popupLayerEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:11;overflow:hidden;';
+          document.body.appendChild(this._popupLayerEl);
+        }
       }
 
       this._bindCanvasEvents();
@@ -421,6 +435,9 @@ export class Three3DWorldRenderer {
               }
             });
             this.templates.set(key, root);
+            if (Array.isArray(gltf.animations) && gltf.animations.length > 0) {
+              this.clipBank.set(key, gltf.animations);
+            }
             this.modelsLoadedCount++;
             // Clear pooled placeholders for this category so fresh GLB clones spawn immediately
             if (key === 'warrior' || key.startsWith('arch_') || key.startsWith('boss_') || key.startsWith('mount_')) this._clearPool(this.unitPool, this.unitsGroup);
@@ -612,6 +629,52 @@ export class Three3DWorldRenderer {
     return picked.length;
   }
 
+  spawnDamagePopup3D(wx, wy, text, color = '#facc15') {
+    if (!this.active || !text) return;
+    if (this.damagePopups3D.length >= 16) {
+      const old = this.damagePopups3D.shift();
+      if (old?.el && old.el.parentNode) old.el.parentNode.removeChild(old.el);
+    }
+    let el = null;
+    if (this._popupLayerEl && typeof document !== 'undefined') {
+      el = document.createElement('div');
+      el.textContent = text;
+      el.style.cssText = `position:absolute;font:800 13px Inter,sans-serif;color:${color};text-shadow:0 2px 6px rgba(0,0,0,0.92);transform:translate(-50%,-50%);white-space:nowrap;`;
+      this._popupLayerEl.appendChild(el);
+    }
+    this.damagePopups3D.push({ x: wrapX(wx), y: wy, z: 2.2, text, color, life: 0.95, maxLife: 0.95, el });
+  }
+
+  _updateDamagePopups3D(game, dt) {
+    if (!this.damagePopups3D.length) return;
+    const rect = this.canvas?.getBoundingClientRect?.() || { left: 0, top: 0, width: 1280, height: 720 };
+    for (let i = this.damagePopups3D.length - 1; i >= 0; i--) {
+      const p = this.damagePopups3D[i];
+      p.life -= dt;
+      p.z += dt * 1.9;
+      if (p.life <= 0) {
+        if (p.el && p.el.parentNode) p.el.parentNode.removeChild(p.el);
+        this.damagePopups3D.splice(i, 1);
+        continue;
+      }
+      if (p.el && this._projVec && typeof this._projVec.project === 'function') {
+        const dx = wrapDX(game.cam.x, p.x) * WORLD_SCALE;
+        const dz = (p.y - game.cam.y) * WORLD_SCALE;
+        const gy = this.sampleGroundHeight(p.x, p.y) + p.z;
+        this._projVec.set(dx, gy, dz).project(this.camera);
+        if (this._projVec.z >= -1 && this._projVec.z <= 1) {
+          const sx = rect.left + (this._projVec.x * 0.5 + 0.5) * Math.max(1, rect.width);
+          const sy = rect.top + (-this._projVec.y * 0.5 + 0.5) * Math.max(1, rect.height);
+          p.el.style.left = `${sx.toFixed(1)}px`;
+          p.el.style.top = `${sy.toFixed(1)}px`;
+          p.el.style.opacity = Math.max(0, Math.min(1, p.life / p.maxLife)).toFixed(2);
+        } else {
+          p.el.style.opacity = '0';
+        }
+      }
+    }
+  }
+
   toggleBloom() {
     this.bloomEnabled = !this.bloomEnabled;
     return this.bloomEnabled;
@@ -624,6 +687,7 @@ export class Three3DWorldRenderer {
       else this.canvas.classList.add('hidden');
     }
     if (!this.active && this._marqueeEl) this._marqueeEl.style.display = 'none';
+    if (!this.active && this._popupLayerEl) this._popupLayerEl.innerHTML = '';
     const hint = typeof document !== 'undefined' ? document.getElementById('blender3dHintBar') : null;
     if (hint) {
       if (this.active) hint.classList.remove('hidden');
@@ -677,8 +741,8 @@ export class Three3DWorldRenderer {
     const woLight = game._worldOrder?.lightingMode;
     const lm = game.lightingMode || 0;
     const isBlood = lm === 3 || (game.greatCometTimer || 0) > 0;
-    const isNight = lm === 2 || woLight === 'night';
-    const isSunset = lm === 1 || woLight === 'dusk';
+    let isNight = lm === 2 || woLight === 'night';
+    let isSunset = lm === 1 || woLight === 'dusk';
 
     let skyHex = 0x87b8de;
     let fogDensity = 0.0046;
@@ -687,7 +751,23 @@ export class Three3DWorldRenderer {
     let hemiIntensity = 0.95;
     let sunPos = [36, 62, 28];
 
-    if (isBlood) {
+    if (this.autoSolarCycle || game.autoSolarCycle) {
+      // Smooth continuous Day -> Golden Sunset -> Starlit Night -> Dawn solar orbit!
+      this._solarPhase = (this._solarPhase + 0.0022) % 1.0;
+      const ang = this._solarPhase * Math.PI * 2;
+      const elev = Math.sin(ang); // +1 noon, 0 horizon, -1 midnight
+      sunPos = [Math.cos(ang) * 62, Math.max(10, elev * 64 + 14), Math.sin(ang * 0.5) * 28];
+      if (elev > 0.35) {
+        isNight = false; isSunset = false;
+        skyHex = 0x87b8de; sunHex = 0xfff1d6; sunIntensity = 2.15; hemiIntensity = 0.95; fogDensity = 0.0046;
+      } else if (elev > -0.15) {
+        isNight = false; isSunset = true;
+        skyHex = 0xd97742; sunHex = 0xff9a44; sunIntensity = 1.85; hemiIntensity = 0.70; fogDensity = 0.0056;
+      } else {
+        isNight = true; isSunset = false;
+        skyHex = 0x0b152a; sunHex = 0x7da4e0; sunIntensity = 0.60; hemiIntensity = 0.36; fogDensity = 0.0076;
+      }
+    } else if (isBlood) {
       skyHex = 0x3b1219;
       fogDensity = 0.0072;
       sunHex = 0xf43f5e;
@@ -732,7 +812,20 @@ export class Three3DWorldRenderer {
       su.uTime.value = game.time || 0;
       su.uSunDir.value.set(sdx, sdy, sdz);
       su.uSunColor.value.setHex(sunHex);
-      if (isBlood) {
+      if (this.autoSolarCycle || game.autoSolarCycle) {
+      // Smooth continuous Day -> Golden Sunset -> Starlit Night -> Dawn solar orbit!
+      this._solarPhase = (this._solarPhase + 0.0022) % 1.0;
+      const ang = this._solarPhase * Math.PI * 2;
+      const elev = Math.sin(ang); // +1 noon, 0 horizon, -1 midnight
+      sunPos = [Math.cos(ang) * 62, Math.max(10, elev * 64 + 14), Math.sin(ang * 0.5) * 28];
+      if (elev > 0.35) {
+        skyHex = 0x87b8de; sunHex = 0xfff1d6; sunIntensity = 2.15; hemiIntensity = 0.95; fogDensity = 0.0046;
+      } else if (elev > -0.15) {
+        skyHex = 0xd97742; sunHex = 0xff9a44; sunIntensity = 1.85; hemiIntensity = 0.70; fogDensity = 0.0056;
+      } else {
+        skyHex = 0x0b152a; sunHex = 0x7da4e0; sunIntensity = 0.60; hemiIntensity = 0.36; fogDensity = 0.0076;
+      }
+    } else if (isBlood) {
         su.uTopColor.value.setHex(0x16050c);
         su.uHorizonColor.value.setHex(0x6b1525);
         su.uBottomColor.value.setHex(0x2b0a12);
@@ -1061,16 +1154,47 @@ export class Three3DWorldRenderer {
       if (found) joints[jName] = found;
     }
 
+    // Optional Three.js AnimationMixer driven by embedded Blender glTF AnimationClips!
+    let mixer = null;
+    const actions = {};
+    const clips = this.clipBank.get(wantModel);
+    if (clips && clips.length > 0 && typeof THREE.AnimationMixer === 'function') {
+      mixer = new THREE.AnimationMixer(model);
+      for (const clip of clips) {
+        const act = mixer.clipAction(clip);
+        actions[clip.name] = act;
+      }
+      const def = actions.Idle || actions.Walk || Object.values(actions)[0];
+      if (def) def.play();
+    }
+
     this.unitsGroup.add(root);
-    const entry = { root, model, mountModel, mountJoints, joints, selRing, auraRing, auraMat, slashArc, slashMat, trailCore, trailCoreMat, hpGroup, hpFill, hpBarW: barW * 0.94, modelKey: wantModel, mountKey: wantMount, factionColor, seen: true };
+    const entry = { root, model, mountModel, mountJoints, joints, mixer, actions, activeClip: 'Idle', selRing, auraRing, auraMat, slashArc, slashMat, trailCore, trailCoreMat, hpGroup, hpFill, hpBarW: barW * 0.94, modelKey: wantModel, mountKey: wantMount, factionColor, seen: true };
     this.unitPool.set(u.id, entry);
     return entry;
   }
 
-  _animateUnit3D(entry, u, game, tSec) {
+  _animateUnit3D(entry, u, game, tSec, frameDt = 0.016) {
     const j = entry.joints;
     const speed = Math.hypot(u.vx || 0, u.vy || 0);
     const idSeed = (u.id || 0) * 0.73;
+
+    // Step embedded Blender glTF AnimationMixer clips (Idle / Walk / Attack) when present
+    if (entry.mixer && entry.actions) {
+      const wantClip = (u.swingAnim || 0) > 0.06 && entry.actions.Attack
+        ? 'Attack'
+        : speed > 5 && entry.actions.Walk
+        ? 'Walk'
+        : entry.actions.Idle
+        ? 'Idle'
+        : entry.activeClip;
+      if (wantClip !== entry.activeClip && entry.actions[wantClip]) {
+        if (entry.actions[entry.activeClip]) entry.actions[entry.activeClip].fadeOut?.(0.14);
+        entry.actions[wantClip].reset?.().fadeIn?.(0.14).play?.();
+        entry.activeClip = wantClip;
+      }
+      entry.mixer.update(frameDt);
+    }
 
     if (u.isBoss) {
       const phase = tSec * 3.5 + idSeed;
@@ -1266,7 +1390,7 @@ export class Three3DWorldRenderer {
           }
         }
 
-        this._animateUnit3D(entry, u, game, tSec);
+        this._animateUnit3D(entry, u, game, tSec, this._frameDt || 0.016);
       }
     }
 
@@ -1797,6 +1921,8 @@ export class Three3DWorldRenderer {
   render(game) {
     if (!this.active || !this.initialized || !this.renderer || !game) return;
     const tSec = game.time || 0;
+    this._frameDt = Math.max(0.004, Math.min(0.05, tSec - (this._lastFrameTime || 0) || 0.016));
+    this._lastFrameTime = tSec;
     this._updateLightingAndSky(game);
     this._updateTerrain(game);
     this._syncUnits(game, tSec);
@@ -1806,6 +1932,7 @@ export class Three3DWorldRenderer {
     if (this.grassSystem) this.grassSystem.update(game, (x, y) => this.sampleGroundHeight(x, y), tSec);
     if (this.weatherSparks) this.weatherSparks.update(game, (x, y) => this.sampleGroundHeight(x, y), tSec);
     this._updateCamera3D(game);
+    this._updateDamagePopups3D(game, this._frameDt);
     if (this.bloomEnabled && this.composer && typeof this.composer.render === 'function') {
       this.composer.render();
     } else {

@@ -45,4 +45,6 @@ cd /home/t101s/OneDocument/games/or
 - **`2`:** Cast **Meteor Drop** at mouse cursor (with bouncing `RigidBody2D` masonry/rock debris)
 - **`3`:** Erupt **Blender Earth Pillar** at cursor (launches foes + rocks)
 - **`4`:** Unleash **Tsunami Wave & Freeze Ice Patch** at cursor (low-friction sliding zone)
+- **`Tab`:** Switch seamlessly between **HD-2D RTS (`Main.tscn`)** and **Native Godot 4 3D World (`World3D.tscn`)** loading all shared Blender `.glb` models + embedded glTF animations!
+- **Economy & Ghost Building:** Click **`+Hut` / `+Barracks` / `+Tower` / `+Forge` / `+Wonder`** to place normal-mapped, shadow-casting buildings with green/red grid-snapped ghost previews, train **`+Archer` / `+Fire` / `+Cavalry`**, and press **`F6` / `F9`** to Save / Load (`user://onering_save.json`).
 - **`P`:** Pause / Resume

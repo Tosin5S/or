@@ -37,6 +37,22 @@ var weather_mode: int = 0 # 0=Clear, 1=Rainstorm, 2=Frost Blizzard
 var paused: bool = false
 var _slowmo_end_msec: int = 0
 
+# Full RTS Economy, Interactive Ghost Building Placement & Save/Load
+var resources: Dictionary = {"wood": 340, "stone": 240, "gold": 280, "food": 300}
+var placed_buildings: Array[Dictionary] = []
+var build_mode_type: String = ""
+var _ghost_sprite: Sprite2D = null
+var _gather_timer: float = 2.5
+var _status_banner: String = ""
+
+const BUILD_COSTS := {
+	"hut": {"wood": 60, "stone": 20, "gold": 0, "light": false},
+	"barracks": {"wood": 110, "stone": 60, "gold": 40, "light": false},
+	"tower": {"wood": 50, "stone": 90, "gold": 30, "light": true},
+	"forge": {"wood": 80, "stone": 80, "gold": 50, "light": true},
+	"wonder": {"wood": 220, "stone": 220, "gold": 180, "light": true},
+}
+const SAVE_PATH := "user://onering_save.json"
 const WEATHER_NAMES := ["Clear", "Rainstorm", "Frost Blizzard"]
 
 var _lasso_active: bool = false
@@ -156,62 +172,183 @@ func _build_city_buildings() -> void:
 		["tower", Vector2(110, -280), enemy_red, true],
 	]
 	for s in specs:
-		var pack := BlenderAssets.get_building_pack(s[0])
-		if pack.is_empty() or pack.get("canvas_tex") == null:
-			continue
-		var holder := Node2D.new()
-		holder.position = s[1]
+		_place_building_node(s[0], s[1], s[2], s[3], false)
 
-		var sp := Sprite2D.new()
-		sp.texture = pack["canvas_tex"]
-		sp.scale = Vector2(0.58, 0.58)
-		sp.offset = Vector2(0, -82)
-		var mat := ShaderMaterial.new()
-		mat.shader = FACTION_SHADER
-		mat.set_shader_parameter("faction_color", s[2])
-		if pack.get("mask_tex") != null:
-			mat.set_shader_parameter("mask_tex", pack["mask_tex"])
-			mat.set_shader_parameter("has_mask", 1.0)
-		else:
-			mat.set_shader_parameter("has_mask", 0.0)
-		mat.set_shader_parameter("outline_px", 0.9)
-		sp.material = mat
-		holder.add_child(sp)
+func _place_building_node(b_type: String, pos: Vector2, col: Color, has_light: bool, record_player_build: bool = true) -> void:
+	var pack := BlenderAssets.get_building_pack(b_type)
+	if pack.is_empty() or pack.get("canvas_tex") == null:
+		return
+	var holder := Node2D.new()
+	holder.position = pos
 
-		# Real-Time 2D Shadow Caster (LightOccluder2D) for HD-2D Night Torch & Sun Shadows!
-		var occ := LightOccluder2D.new()
-		var poly := OccluderPolygon2D.new()
-		poly.polygon = PackedVector2Array([
-			Vector2(-24, -10), Vector2(24, -10),
-			Vector2(28, 12), Vector2(-28, 12)
-		])
-		occ.occluder = poly
-		holder.add_child(occ)
+	var sp := Sprite2D.new()
+	sp.texture = pack["canvas_tex"]
+	sp.scale = Vector2(0.58, 0.58)
+	sp.offset = Vector2(0, -82)
+	var mat := ShaderMaterial.new()
+	mat.shader = FACTION_SHADER
+	mat.set_shader_parameter("faction_color", col)
+	if pack.get("mask_tex") != null:
+		mat.set_shader_parameter("mask_tex", pack["mask_tex"])
+		mat.set_shader_parameter("has_mask", 1.0)
+	else:
+		mat.set_shader_parameter("has_mask", 0.0)
+	mat.set_shader_parameter("outline_px", 0.9)
+	sp.material = mat
+	holder.add_child(sp)
 
-		# Flickering Shadow-Casting HD-2D PointLight2D illuminating Blender normal maps
-		if s[3]:
-			var pl := PointLight2D.new()
-			pl.texture = BlenderAssets.make_radial_light_texture(256)
-			pl.position = Vector2(0, -34)
-			pl.texture_scale = 2.15
-			pl.color = Color(1.0, 0.62, 0.24) if s[0] != "shrine" else Color(1.0, 0.85, 0.28)
-			pl.energy = 1.3
-			pl.height = 56.0
-			pl.shadow_enabled = true
-			pl.shadow_filter = PointLight2D.SHADOW_FILTER_PCF5
-			holder.add_child(pl)
+	var occ := LightOccluder2D.new()
+	var poly := OccluderPolygon2D.new()
+	poly.polygon = PackedVector2Array([
+		Vector2(-24, -10), Vector2(24, -10),
+		Vector2(28, 12), Vector2(-28, 12)
+	])
+	occ.occluder = poly
+	holder.add_child(occ)
 
-		# Attach Live 4-Node Verlet Banner to Citadels, Towers, Gatehouses & Barracks
-		if s[0] in ["town_center", "tower", "gatehouse", "barracks"]:
-			var pole_top: Vector2 = s[1] + Vector2(14, -74 if s[0] == "town_center" else -62)
-			var bnodes: Array[Vector2] = []
-			var bprev: Array[Vector2] = []
-			for bi in range(4):
-				bnodes.append(pole_top + Vector2(bi * 8.0, 0.0))
-				bprev.append(pole_top + Vector2(bi * 8.0, 0.0))
-			banners.append({"anchor": pole_top, "nodes": bnodes, "prev": bprev, "color": s[2]})
+	if has_light:
+		var pl := PointLight2D.new()
+		pl.texture = BlenderAssets.make_radial_light_texture(256)
+		pl.position = Vector2(0, -34)
+		pl.texture_scale = 2.15
+		pl.color = Color(1.0, 0.62, 0.24) if b_type != "shrine" else Color(1.0, 0.85, 0.28)
+		pl.energy = 1.3
+		pl.height = 56.0
+		pl.shadow_enabled = true
+		pl.shadow_filter = PointLight2D.SHADOW_FILTER_PCF5
+		holder.add_child(pl)
 
-		entities_layer.add_child(holder)
+	if b_type in ["town_center", "tower", "gatehouse", "barracks", "wonder"]:
+		var pole_top: Vector2 = pos + Vector2(14, -78 if (b_type == "town_center" or b_type == "wonder") else -62)
+		var bnodes: Array[Vector2] = []
+		var bprev: Array[Vector2] = []
+		for bi in range(4):
+			bnodes.append(pole_top + Vector2(bi * 8.0, 0.0))
+			bprev.append(pole_top + Vector2(bi * 8.0, 0.0))
+		banners.append({"anchor": pole_top, "nodes": bnodes, "prev": bprev, "color": col})
+
+	entities_layer.add_child(holder)
+	if record_player_build:
+		placed_buildings.append({"type": b_type, "x": pos.x, "y": pos.y})
+
+func start_build_mode(b_type: String) -> void:
+	if not BUILD_COSTS.has(b_type):
+		cancel_build_mode()
+		return
+	build_mode_type = b_type
+	if _ghost_sprite != null and is_instance_valid(_ghost_sprite):
+		_ghost_sprite.queue_free()
+	var pack := BlenderAssets.get_building_pack(b_type)
+	if not pack.is_empty() and pack.get("canvas_tex") != null:
+		_ghost_sprite = Sprite2D.new()
+		_ghost_sprite.texture = pack["canvas_tex"]
+		_ghost_sprite.scale = Vector2(0.58, 0.58)
+		_ghost_sprite.offset = Vector2(0, -82)
+		_ghost_sprite.modulate = Color(0.4, 1.0, 0.5, 0.62)
+		vfx_layer.add_child(_ghost_sprite)
+	_status_banner = "Place %s (Left-Click to build, Right-Click to cancel)" % b_type.capitalize()
+	_update_hud()
+
+func cancel_build_mode() -> void:
+	build_mode_type = ""
+	if _ghost_sprite != null and is_instance_valid(_ghost_sprite):
+		_ghost_sprite.queue_free()
+	_ghost_sprite = null
+	_status_banner = ""
+	_update_hud()
+
+func _can_afford_and_place(b_type: String, snapped: Vector2) -> bool:
+	if not BUILD_COSTS.has(b_type):
+		return false
+	var c: Dictionary = BUILD_COSTS[b_type]
+	if resources["wood"] < c["wood"] or resources["stone"] < c["stone"] or resources["gold"] < c["gold"]:
+		return false
+	# Keep clear of river channel
+	if snapped.y > -185.0 and snapped.y < -30.0:
+		return false
+	return true
+
+func _try_confirm_build(world_pos: Vector2) -> void:
+	var snapped := Vector2(roundf(world_pos.x / 32.0) * 32.0, roundf(world_pos.y / 32.0) * 32.0)
+	if not _can_afford_and_place(build_mode_type, snapped):
+		_status_banner = "Cannot build %s here (check resources / river)!" % build_mode_type.capitalize()
+		_update_hud()
+		return
+	var c: Dictionary = BUILD_COSTS[build_mode_type]
+	resources["wood"] -= int(c["wood"])
+	resources["stone"] -= int(c["stone"])
+	resources["gold"] -= int(c["gold"])
+	_place_building_node(build_mode_type, snapped, Color(0.18, 0.45, 0.88), bool(c["light"]), true)
+	spawn_gpu_sparks(snapped, Color(0.96, 0.84, 0.32), 18)
+	_status_banner = "Constructed %s!" % build_mode_type.capitalize()
+	cancel_build_mode()
+
+func train_player_unit(arch: String) -> void:
+	var cost := 75 if (arch == "fire_bender" or arch == "mystic_bender") else 45
+	if resources["gold"] < cost or resources["food"] < 25:
+		_status_banner = "Need %d Gold & 25 Food to train %s!" % [cost, arch]
+		_update_hud()
+		return
+	resources["gold"] -= cost
+	resources["food"] -= 25
+	var sp_pos := Vector2(randf_range(-60.0, 60.0), 195.0 + randf_range(-20.0, 35.0))
+	var mount := "warhorse" if arch == "cavalry" else ""
+	var eff_arch := "warrior" if arch == "cavalry" else arch
+	var u := _spawn_unit(arch.capitalize(), eff_arch, sp_pos, false, false, "", mount)
+	spawn_gpu_sparks(sp_pos, Color(0.45, 0.92, 0.65), 14)
+	_select_single(u)
+	_status_banner = "Trained %s!" % arch.capitalize()
+	_update_hud()
+
+func save_game_state() -> void:
+	var unit_list := []
+	for u in units:
+		if is_instance_valid(u) and not u.is_enemy and u.hp > 0.0:
+			unit_list.append({
+				"name": u.unit_name, "arch": u.archetype, "mount": u.mount_type,
+				"x": u.global_position.x, "y": u.global_position.y, "hp": u.hp,
+			})
+	var payload := {
+		"version": 1,
+		"resources": resources,
+		"lighting_mode": lighting_mode,
+		"weather_mode": weather_mode,
+		"placed_buildings": placed_buildings,
+		"friendly_units": unit_list,
+	}
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(payload, "\t"))
+		f.close()
+		_status_banner = "Saved Kingdom to %s (%d units, %d builds)" % [SAVE_PATH, unit_list.size(), placed_buildings.size()]
+		_update_hud()
+
+func load_game_state() -> void:
+	if not FileAccess.file_exists(SAVE_PATH):
+		_status_banner = "No save file yet — press F6 or Save first!"
+		_update_hud()
+		return
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	if not (parsed is Dictionary):
+		return
+	if parsed.has("resources") and parsed["resources"] is Dictionary:
+		for k in ["wood", "stone", "gold", "food"]:
+			if parsed["resources"].has(k):
+				resources[k] = int(parsed["resources"][k])
+	lighting_mode = int(parsed.get("lighting_mode", 0)) % LIGHTING_PRESETS.size()
+	weather_mode = int(parsed.get("weather_mode", 0)) % WEATHER_NAMES.size()
+	_apply_lighting_mode()
+	_apply_weather_mode()
+	for pb in parsed.get("placed_buildings", []):
+		if pb is Dictionary and BUILD_COSTS.has(str(pb.get("type", ""))):
+			var bt := str(pb["type"])
+			_place_building_node(bt, Vector2(float(pb.get("x", 0)), float(pb.get("y", 200))), Color(0.18, 0.45, 0.88), bool(BUILD_COSTS[bt]["light"]), false)
+	_status_banner = "Loaded Saved Kingdom!"
+	_update_hud()
+
+func switch_to_3d_world() -> void:
+	Engine.time_scale = 1.0
+	get_tree().change_scene_to_file("res://scenes/World3D.tscn")
 
 func _build_forest_and_ores() -> void:
 	var pine_tex := BlenderAssets.get_prop_texture("tree_pine")
@@ -363,6 +500,8 @@ func spawn_world_boss() -> void:
 func _on_unit_died(u: Unit25D, _killer: Unit25D) -> void:
 	units.erase(u)
 	selected_units.erase(u)
+	if u.is_enemy:
+		resources["gold"] += 160 if u.is_boss else 24
 	if u.is_boss:
 		trigger_combat_shake(14.0, Vector2.DOWN, 0.06)
 		spawn_vfx_burst("meteor_impact", u.global_position, 2.2)
@@ -696,11 +835,23 @@ func _unhandled_input(event: InputEvent) -> void:
 		trigger_tsunami_ice()
 	elif event.is_action_pressed("cycle_weather"):
 		cycle_weather_mode()
+	elif event.is_action_pressed("toggle_3d_scene"):
+		switch_to_3d_world()
+	elif event.is_action_pressed("quick_save"):
+		save_game_state()
+	elif event.is_action_pressed("quick_load"):
+		load_game_state()
 	elif event.is_action_pressed("toggle_pause"):
 		toggle_pause()
 
 	if event is InputEventMouseButton:
 		var mpos := get_global_mouse_position()
+		if not build_mode_type.is_empty():
+			if event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+				_try_confirm_build(mpos)
+			elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+				cancel_build_mode()
+			return
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				_lasso_active = true
@@ -775,10 +926,27 @@ func _process(delta: float) -> void:
 	if _weather_particles != null and is_instance_valid(camera):
 		_weather_particles.global_position = camera.global_position + Vector2(0, -240)
 
+	# Update Ghost Building Placement Preview cursor
+	if not build_mode_type.is_empty() and _ghost_sprite != null and is_instance_valid(_ghost_sprite):
+		var mpos := get_global_mouse_position()
+		var snapped := Vector2(roundf(mpos.x / 32.0) * 32.0, roundf(mpos.y / 32.0) * 32.0)
+		_ghost_sprite.global_position = snapped
+		_ghost_sprite.modulate = Color(0.35, 1.0, 0.45, 0.65) if _can_afford_and_place(build_mode_type, snapped) else Color(1.0, 0.25, 0.25, 0.65)
+
 	if paused:
 		queue_redraw()
 		return
 	var dt := minf(0.05, delta)
+
+	# Passive RTS Economy Resource Gathering Tick
+	_gather_timer -= dt
+	if _gather_timer <= 0.0:
+		_gather_timer = 2.5
+		resources["wood"] += 12
+		resources["stone"] += 8
+		resources["gold"] += 10
+		resources["food"] += 10
+		_update_hud()
 	var t_sec := Time.get_ticks_msec() * 0.001
 
 	# Step Live 4-Node Verlet Citadel & Tower Banners
@@ -958,4 +1126,4 @@ func _update_hud() -> void:
 					friendly += 1
 		var mode_name: String = LIGHTING_PRESETS[lighting_mode]["name"]
 		var w_name: String = WEATHER_NAMES[weather_mode]
-		hud.refresh(friendly, hostile, selected_units.size(), mode_name, paused, w_name)
+		hud.refresh(friendly, hostile, selected_units.size(), mode_name, paused, w_name, resources, _status_banner)

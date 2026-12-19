@@ -149,7 +149,10 @@ export class SovereignPhysicsEngine {
         });
       }
     }
-    game.sfx?.play?.('sword');
+    game.sfx?.play?.('parry');
+    if (game.mode3D && game._renderer3d?.spawnDamagePopup3D) {
+      game._renderer3d.spawnDamagePopup3D(midX, midY, '⚔️ CLASH PARRY!', '#fef08a');
+    }
     if (typeof game.spawnFloatText === 'function' && (attacker.isT101s || defender.isT101s || attacker.isBoss || defender.isBoss)) {
       game.spawnFloatText(midX, midY - 34, '⚔️ CLASH PARRY!', '#fef08a');
     }
