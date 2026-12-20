@@ -191,6 +191,7 @@
                 <span class="font-bold text-amber-300">🧊 3D Three.js Mode</span>
                 <span class="text-stone-300">Left-Drag: Squad Box • Right-Click: Order • Right-Drag / Q·E: Orbit • Mid-Drag / WASD: Pan • R·T: Tilt • V: 2.5D</span>
                 <button onclick="game.toggle3DDuelPreset()" class="ring-btn px-2 py-0.5 rounded text-[10px] font-bold text-yellow-200">⚔️ 3D Duel Cam (C)</button>
+                <button onclick="game.togglePossessHero()" class="imperial-btn px-2 py-0.5 rounded text-[10px] font-bold text-amber-200">👑 Possess Hero (J)</button>
                 <button onclick="game.toggle3DBloom()" class="stone-btn px-2 py-0.5 rounded text-[10px] font-bold text-amber-200">✨ <span id="blender3dBloomLabel">Bloom: ON</span> (B)</button>
                 <button onclick="game.toggle3DSolarCycle()" class="stone-btn px-2 py-0.5 rounded text-[10px] font-bold text-orange-200">☀️ <span id="blender3dSolarLabel">Solar: OFF</span></button>
                 <button onclick="game.togglePhotoMode()" class="stone-btn px-2 py-0.5 rounded text-[10px] font-bold text-sky-200">📷 Photo (F2)</button>
@@ -212,6 +213,14 @@
                 <button onclick="game.recallControlGroup(2)" class="stone-btn px-1.5 py-0.5 rounded font-bold text-amber-200" title="Ctrl+2 Bind / Shift+2 Recall">②(<span id="ctrlGrp2Count">0</span>)</button>
                 <button onclick="game.recallControlGroup(3)" class="stone-btn px-1.5 py-0.5 rounded font-bold text-amber-200" title="Ctrl+3 Bind / Shift+3 Recall">③(<span id="ctrlGrp3Count">0</span>)</button>
                 <button onclick="game.recallControlGroup(4)" class="stone-btn px-1.5 py-0.5 rounded font-bold text-amber-200" title="Ctrl+4 Bind / Shift+4 Recall">④(<span id="ctrlGrp4Count">0</span>)</button>
+                <span class="text-stone-600">|</span>
+                <button onclick="game.togglePossessHero()" class="ring-btn px-2 py-0.5 rounded font-bold text-yellow-200" title="3rd-Person Direct Action-RPG Hero Control + Gamepad (J)">👑 <span id="possessHeroBtnText">Possess Hero</span> (J)</button>
+                <button onclick="game.garrisonSelected()" class="stone-btn px-2 py-0.5 rounded font-bold text-emerald-200" title="Garrison selected defenders onto nearby Watchtowers, Walls or Citadel (+45% Range)">🏰 Garrison</button>
+                <button onclick="game.ungarrisonAll()" class="stone-btn px-1.5 py-0.5 rounded font-bold text-stone-200" title="Deploy all garrisoned rampart defenders">🔓</button>
+                <button onclick="game.toggleGatehouses()" class="stone-btn px-2 py-0.5 rounded font-bold text-orange-200" title="Seal or open Fortress Gatehouses against hostile raiders">⛩️ <span id="gateBtnText">Gates: OPEN</span></button>
+                <button onclick="game.toggleRpgForgePanel()" class="imperial-btn px-2 py-0.5 rounded font-bold text-amber-200" title="Hero t101s Skill Tree & Boss-Trophy Ancient Relic Forge">🌟 Skills &amp; Forge</button>
+                <button onclick="game.toggleFogOfWar()" class="stone-btn px-2 py-0.5 rounded font-bold text-cyan-200" title="Toggle Tactical Planetary Fog of War & Ruins Exploration">🌫️ <span id="fogBtnText">Fog: OFF</span></button>
+                <button onclick="game.toggleArenaMapsPanel()" class="ring-btn px-2 py-0.5 rounded font-bold text-rose-200" title="Custom Battle Arena Showdowns & World Biome Presets">⚔️ Arena &amp; Maps</button>
                 <button onclick="game.togglePhotoMode()" class="stone-btn px-2 py-0.5 rounded font-bold text-fuchsia-200" title="Freeze & Orbit Cinematic Photo Mode (F2)">📷 Photo</button>
             </div>
 
@@ -406,7 +415,52 @@
                     <div><span class="font-mono text-amber-300">L / Shift+Drag</span> — Box-Lasso Squad Select</div>
                     <div><span class="font-mono text-amber-300">+ / - / Scroll</span> — Zoom In / Out</div>
                     <div><span class="font-mono text-amber-300">Right-Click</span> — Move / Attack / Gather Order</div>
+                    <div><span class="font-mono text-amber-300">J</span> — 3rd-Person Possess Hero (Space: Roll, Click: Combo, R-Click: Parry)</div>
                     <div><span class="font-mono text-amber-300">? / Esc</span> — Toggle Help / Close Panels</div>
+                </div>
+            </div>
+
+            <!-- HERO SKILL TREE & BOSS-TROPHY ANCIENT RELIC FORGE MODAL -->
+            <div id="rpgForgePanel" class="hidden self-center w-full max-w-4xl stone-panel rounded-xl p-3 hud-interactive shadow-2xl border border-yellow-400/60">
+                <div class="flex items-center justify-between border-b border-stone-700 pb-1.5 mb-2">
+                    <div>
+                        <div class="tribal-font text-xs font-extrabold text-yellow-300">🌟 HERO t101s SKILL TREE &amp; BOSS-TROPHY ANCIENT RELIC FORGE</div>
+                        <div id="rpgTrophySummary" class="text-[10px] text-amber-200">Trophies: 🦣 Ivory:1 • 🔥 Magma:0 • 🌊 Scale:0 • ⚡ Pinion:0</div>
+                    </div>
+                    <button onclick="game.toggleRpgForgePanel()" class="stone-btn px-2 py-0.5 rounded text-[10px] font-bold text-rose-300">✖ Close</button>
+                </div>
+                <div class="text-[10px] font-bold text-emerald-300 mb-1">⚡ Sovereign Skill Tree (3 Branches — Spend Imperial Gold):</div>
+                <div id="rpgSkillsGrid" class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 mb-2.5 max-h-40 overflow-y-auto no-scrollbar"></div>
+                <div class="text-[10px] font-bold text-amber-300 mb-1">⚒️ Boss-Trophy Legendary Artifact Forge (Equipped Permanently on Hero t101s):</div>
+                <div id="rpgArtifactsGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5"></div>
+            </div>
+
+            <!-- CUSTOM BATTLE ARENA & WORLD MAP PRESETS MODAL -->
+            <div id="arenaMapsPanel" class="hidden self-center w-full max-w-3xl stone-panel rounded-xl p-3 hud-interactive shadow-2xl border border-rose-400/60">
+                <div class="flex items-center justify-between border-b border-stone-700 pb-1.5 mb-2">
+                    <div class="tribal-font text-xs font-extrabold text-rose-300">⚔️ CUSTOM BATTLE ARENA &amp; WORLD MAP BIOME PRESETS</div>
+                    <button onclick="game.toggleArenaMapsPanel()" class="stone-btn px-2 py-0.5 rounded text-[10px] font-bold text-rose-300">✖ Close</button>
+                </div>
+                <div class="text-[10px] font-bold text-sky-300 mb-1">🗺️ World Map Biome Presets (1-Click Atmosphere &amp; Battlefield Transform):</div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 mb-2.5">
+                    <button onclick="game.applyMapPreset('continents')" class="wood-btn p-2 rounded-lg text-[10px] font-bold text-emerald-200">🌍 Six Continents</button>
+                    <button onclick="game.applyMapPreset('archipelago')" class="stone-btn p-2 rounded-lg text-[10px] font-bold text-sky-200">⛵ Shattered Archipelago</button>
+                    <button onclick="game.applyMapPreset('ashlands')" class="ring-btn p-2 rounded-lg text-[10px] font-bold text-orange-200">🌋 Volcanic Mordor</button>
+                    <button onclick="game.applyMapPreset('frozen_north')" class="imperial-btn p-2 rounded-lg text-[10px] font-bold text-cyan-200">❄️ Frozen North</button>
+                </div>
+                <div class="text-[10px] font-bold text-amber-300 mb-1">🏟️ 1-Click Instant Arena Showdowns:</div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 mb-2.5">
+                    <button onclick="game.launchArenaScenario('hero_vs_titans')" class="ring-btn p-2 rounded-lg text-[10px] font-bold text-yellow-200">🦖 Hero vs. Prehistoric Titans</button>
+                    <button onclick="game.launchArenaScenario('siege_assault')" class="stone-btn p-2 rounded-lg text-[10px] font-bold text-orange-200">🏰 Citadel Siege Defense</button>
+                    <button onclick="game.launchArenaScenario('cavalry_clash')" class="imperial-btn p-2 rounded-lg text-[10px] font-bold text-sky-200">🐎 Cavalry Wedge on Ice</button>
+                </div>
+                <div class="border-t border-stone-700 pt-2 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <label class="text-emerald-300 font-bold">Allies: <input id="arenaAllyInput" type="number" min="1" max="20" value="6" class="w-12 bg-stone-900 border border-stone-600 rounded px-1 py-0.5 text-center text-amber-100" /></label>
+                        <label class="text-rose-300 font-bold">Raiders: <input id="arenaEnemyInput" type="number" min="1" max="28" value="12" class="w-12 bg-stone-900 border border-stone-600 rounded px-1 py-0.5 text-center text-amber-100" /></label>
+                        <label class="text-orange-300 font-bold">Bosses: <input id="arenaBossInput" type="number" min="0" max="3" value="1" class="w-10 bg-stone-900 border border-stone-600 rounded px-1 py-0.5 text-center text-amber-100" /></label>
+                    </div>
+                    <button onclick="game.launchCustomArena()" class="ring-btn px-3 py-1 rounded-lg font-bold text-yellow-100">⚔️ Launch Custom Battle!</button>
                 </div>
             </div>
 
