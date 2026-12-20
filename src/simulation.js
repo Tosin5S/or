@@ -7,6 +7,11 @@ import {
 import { TribalAudioEngine } from './audio.js';
 import { TacticalCommandEngine } from './tactics.js';
 import { SovereignSagaEngine } from './saga.js';
+import { HeroDirectController } from './hero_control.js';
+import { SiegeWarfareEngine } from './siege_warfare.js';
+import { RpgSkillForgeEngine } from './rpg_forge.js';
+import { FogAndRuinsEngine } from './fog_and_ruins.js';
+import { ArenaAndMapsEngine } from './arena_and_maps.js';
 import { uiMethods } from './ui.js';
 import { rendererMethods } from './renderer.js';
 
@@ -27,6 +32,11 @@ export class PrehistoricPlanetaryGame {
         this.sfx = new TribalAudioEngine();
         this._tactics = new TacticalCommandEngine();
         this._saga = new SovereignSagaEngine();
+        this._heroControl = new HeroDirectController();
+        this._siege = new SiegeWarfareEngine();
+        this._rpgForge = new RpgSkillForgeEngine();
+        this._fogRuins = new FogAndRuinsEngine();
+        this._arenaMaps = new ArenaAndMapsEngine();
         this.totalEnemyKills = 0;
         this.photoMode = false;
         this.autoSolarCycle = false;
@@ -916,15 +926,21 @@ export class PrehistoricPlanetaryGame {
         if (!u) return;
         const tx = wrapX(u.x + u.facing * 180);
         const ty = u.y;
-        this.fallingMeteors.push({
-            x: tx - 140,
-            y: ty - 380,
-            targetX: tx,
-            targetY: ty,
-            progress: 0
-        });
+        const isTriple = Boolean(this._rpgForge?.hasSkill?.('triple_meteor'));
+        const offsets = isTriple ? [[0, 0], [-95, -28], [95, 28]] : [[0, 0]];
+        for (const [ox, oy] of offsets) {
+            const mx = wrapX(tx + ox);
+            const my = Math.max(1340, Math.min(WORLD_H - 180, ty + oy));
+            this.fallingMeteors.push({
+                x: mx - 140,
+                y: my - 380,
+                targetX: mx,
+                targetY: my,
+                progress: 0
+            });
+        }
         this.sfx.play('horn');
-        this.showBanner('☄️', 'Pulled a Blazing Prehistoric Asteroid from Orbit!');
+        this.showBanner('☄️', isTriple ? 'TRIPLE METEOR BARRAGE — 3 Blazing Asteroids Descending from Orbit!' : 'Pulled a Blazing Prehistoric Asteroid from Orbit!');
     }
 
     cycleSelectedFightingStyle() {
@@ -1965,7 +1981,8 @@ export class PrehistoricPlanetaryGame {
         if (killer) {
             killer.kills = (killer.kills || 0) + 1;
             if (isEnemyVictim) {
-                const bounty = victim.isBoss ? 180 : 16;
+                const tributeMult = this._rpgForge?.hasSkill?.('ring_tribute') ? 1.5 : 1.0;
+                const bounty = Math.round((victim.isBoss ? 180 : 16) * tributeMult);
                 killer.walletGold = (killer.walletGold || 0) + bounty;
                 killer.personalGold = killer.walletGold;
                 this.resources.gold += Math.round(bounty * 0.5);
@@ -1975,6 +1992,7 @@ export class PrehistoricPlanetaryGame {
                     this._physicsEngine?.impulseTreesRadial(this, victim.x, victim.y, 220, 2.2);
                     this.showBanner('🏆', `${killer.name} slew ${victim.name} & claimed an Ancient Relic (+${bounty}🪙)!`);
                     this.addChronicle('heroes', `${killer.name} Slew ${victim.name}`, `At age ${Math.floor(killer.age || 20)}, ${killer.name} vanquished the mighty ${victim.name} in single combat (Total kills: ${killer.kills}).`);
+                    this._rpgForge?.awardBossTrophy?.(this, victim.name);
                 } else if (killer.kills === 5 || killer.kills === 15) {
                     this.addChronicle('heroes', `Legend of ${killer.name}`, `${killer.name} (${killer.tribeName || 'Aethelgard'}) has felled ${killer.kills} foes in battle, earning renown across the continents.`);
                 }
@@ -1999,7 +2017,15 @@ export class PrehistoricPlanetaryGame {
         if (this.weatherMode === 2 && u.bender === 'fire') weatherMult = 1.35;
         if (this.weatherMode === 4 && u.hasOneRing) weatherMult = 1.5;
 
-        const dmg = u.attack * highGroundBonus * cometMult * weatherMult * (u.comboStep === 2 ? 1.45 : 1.0);
+        const heroSkillMult = (u.isT101s || u.hasOneRing) ? (this._rpgForge?.getHeroAttackMultiplier?.() || 1.0) : 1.0;
+        const dmg = u.attack * highGroundBonus * cometMult * weatherMult * heroSkillMult * (u.comboStep === 2 ? 1.45 : 1.0);
+        if ((u.isT101s || u.hasOneRing) && this._rpgForge?.forgedArtifacts?.has?.('magma_greatsword') && this._siege) {
+            for (const b of this.buildings || []) {
+                if (b && !b._collapsed && b.owner === 'enemy' && wrappedDist(target.x, target.y, b.x, b.y) < 110) {
+                    this._siege.igniteBuilding(this, b, 0.58);
+                }
+            }
+        }
 
         if (u.fightingStyle === 'archery') {
             const kind = u.comboStep === 2 ? 'phoenix' : (u.comboStep === 1 ? 'gale' : 'broadhead');
@@ -2471,8 +2497,8 @@ export class PrehistoricPlanetaryGame {
     }
 
     update(dt) {
-        // Smooth WASD / Arrow camera panning (active even when simulation is paused)
-        if (this.keysDown && this.keysDown.size > 0) {
+        // Smooth WASD / Arrow camera panning (active even when simulation is paused, yielded during Direct Hero Control)
+        if (this.keysDown && this.keysDown.size > 0 && !this._heroControl?.active) {
             let panX = 0;
             let panY = 0;
             if (this.keysDown.has('a') || this.keysDown.has('arrowleft')) panX -= 1;
@@ -2543,9 +2569,12 @@ export class PrehistoricPlanetaryGame {
         this.sfx.musicEnabled = this.musicEnabled;
         this.sfx.updateAdaptiveAudio(this, dt);
 
-        // Tactical RTS Cooldowns/Stances & Sovereign Saga Quests / Warlord Doctrines
+        // Tactical RTS Cooldowns/Stances, Sovereign Saga, 3rd-Person Hero Control, Siege Warfare & Fog/Ruins
         this._tactics?.step?.(this, dt);
         this._saga?.step?.(this, dt);
+        this._heroControl?.step?.(this, dt);
+        this._siege?.step?.(this, dt);
+        this._fogRuins?.step?.(this, dt);
 
         // Periodic Imperial Tax Collection Every 8 Seconds
         this.globalTaxTimer -= dt;
@@ -2679,6 +2708,17 @@ export class PrehistoricPlanetaryGame {
                 this.resources.food += 0.4;
                 this.resources.wood += 0.35;
                 this.resources.stone += 0.25;
+            }
+
+            // Garrisoned Rampart Defenders remain atop fortress walls firing volleys
+            if (u._garrisonedBuildingId) {
+                continue;
+            }
+            // Directly possessed Hero t101s is steered exclusively by WASD / Gamepad input
+            const isDirectHero = Boolean(this._heroControl?.active && u === this._heroControl.getHero(this));
+            if (isDirectHero) {
+                this.resolveUnitPhysics(u, dt, false);
+                continue;
             }
 
             // Autonomous Mind Decision
@@ -2871,9 +2911,19 @@ export class PrehistoricPlanetaryGame {
                             if (e.bender) {
                                 const bColor = e.bender === 'fire' ? '#f97316' : (e.bender === 'water' ? '#38bdf8' : (e.bender === 'earth' ? '#a3e635' : '#e2e8f0'));
                                 this.parryRings.push({ x: nearest.x, y: nearest.y, radius: 8, maxRadius: 48, color: bColor, life: 0.3 });
+                                if (e.bender === 'fire' && this._siege) {
+                                    for (let bi = 0; bi < this.buildings.length; bi++) {
+                                        const b = this.buildings[bi];
+                                        if (b && !b._collapsed && wrappedDist(e.x, e.y, b.x, b.y) < 95) {
+                                            this._siege.igniteBuilding(this, b, 0.48);
+                                            break;
+                                        }
+                                    }
+                                }
                             }
-                            if (!nearest.invincible) {
-                                nearest.hp -= edmg;
+                            if (!nearest.invincible && !((nearest._iframeTimer || 0) > 0)) {
+                                const defMit = Math.max(0.55, 1 - (nearest._formationDefense || 0));
+                                nearest.hp -= Math.max(1, Math.round(edmg * defMit));
                                 nearest.hitFlash = 0.18;
                                 if (nearest.hp <= 0) {
                                     e.kills = (e.kills || 0) + 1;
@@ -3244,6 +3294,14 @@ export class PrehistoricPlanetaryGame {
                         if (e.hp <= 0) this.recordUnitKill(meteorCaster, e, 'Obliterated by Meteor Drop', true);
                     }
                 });
+                if (this._siege) {
+                    for (let bi = 0; bi < this.buildings.length; bi++) {
+                        const b = this.buildings[bi];
+                        if (b && !b._collapsed && wrappedDist(b.x, b.y, m.targetX, m.targetY) < 175) {
+                            this._siege.igniteBuilding(this, b, 0.68);
+                        }
+                    }
+                }
                 this.fallingMeteors.splice(i, 1);
             }
         }

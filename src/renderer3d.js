@@ -532,6 +532,11 @@ export class Three3DWorldRenderer {
       const isRight = e.button === 2;
       this._dragMode = null;
       if (this._marqueeEl) this._marqueeEl.style.display = 'none';
+      if (this.game?._heroControl?.active && wasClick) {
+        if (isRight) this.game._heroControl.performDirectBlock(this.game);
+        else this.game._heroControl.performDirectAttack(this.game);
+        return;
+      }
       if (wasMarquee) {
         this.selectUnitsInMarquee(this._downX, this._downY, e.clientX, e.clientY);
       } else if (wasClick) {
@@ -812,20 +817,7 @@ export class Three3DWorldRenderer {
       su.uTime.value = game.time || 0;
       su.uSunDir.value.set(sdx, sdy, sdz);
       su.uSunColor.value.setHex(sunHex);
-      if (this.autoSolarCycle || game.autoSolarCycle) {
-      // Smooth continuous Day -> Golden Sunset -> Starlit Night -> Dawn solar orbit!
-      this._solarPhase = (this._solarPhase + 0.0022) % 1.0;
-      const ang = this._solarPhase * Math.PI * 2;
-      const elev = Math.sin(ang); // +1 noon, 0 horizon, -1 midnight
-      sunPos = [Math.cos(ang) * 62, Math.max(10, elev * 64 + 14), Math.sin(ang * 0.5) * 28];
-      if (elev > 0.35) {
-        skyHex = 0x87b8de; sunHex = 0xfff1d6; sunIntensity = 2.15; hemiIntensity = 0.95; fogDensity = 0.0046;
-      } else if (elev > -0.15) {
-        skyHex = 0xd97742; sunHex = 0xff9a44; sunIntensity = 1.85; hemiIntensity = 0.70; fogDensity = 0.0056;
-      } else {
-        skyHex = 0x0b152a; sunHex = 0x7da4e0; sunIntensity = 0.60; hemiIntensity = 0.36; fogDensity = 0.0076;
-      }
-    } else if (isBlood) {
+      if (isBlood) {
         su.uTopColor.value.setHex(0x16050c);
         su.uHorizonColor.value.setHex(0x6b1525);
         su.uBottomColor.value.setHex(0x2b0a12);
@@ -910,7 +902,10 @@ export class Three3DWorldRenderer {
     if (Array.isArray(game.buildings)) {
       for (const b of game.buildings) {
         if (!b || b._collapsed) continue;
-        if (b.type === 'forge' || b.type === 'town_center' || b.type === 'shrine' || b.type === 'tower') {
+        if ((b._fireIntensity || 0) > 0.08) {
+          const flick = 0.8 + Math.sin((game.time || 0) * 19 + b.x) * 0.25;
+          pushEmitter(b.x, b.y, this.sampleGroundHeight(b.x, b.y) + 3.4, 0xff6b1a, 5.2 * (b._fireIntensity || 0.6) * flick);
+        } else if (b.type === 'forge' || b.type === 'town_center' || b.type === 'shrine' || b.type === 'tower') {
           pushEmitter(b.x, b.y, this.sampleGroundHeight(b.x, b.y) + 2.6, 0xfb923c, 2.6 * nightBoost);
         }
       }
@@ -1881,6 +1876,42 @@ export class Three3DWorldRenderer {
       m.scale.setScalar(0.6 + t * 2.4);
     }
 
+    // 11. 3D Dynamic Building Roof Fire Plumes & Glowing Ancient Ruin Beacons
+    if (Array.isArray(game.buildings)) {
+      for (const b of game.buildings) {
+        if (!b || b._collapsed || (b._fireIntensity || 0) <= 0.05 || this.vfxUsed >= 248) continue;
+        const dxW = wrapDX(camX, b.x);
+        const dyW = b.y - camY;
+        if (Math.abs(dxW) > 1000 || Math.abs(dyW) > 1000) continue;
+        const gy = this.sampleGroundHeight(b.x, b.y);
+        for (let f = 0; f < 2 && this.vfxUsed < 248; f++) {
+          const fl = 0.8 + Math.sin(tSec * 16 + f * 2.3 + b.x) * 0.25;
+          const m = this._acquireVfxMesh(
+            this._sharedGeos.sphere,
+            f === 0 ? 0xf97316 : 0xfde047,
+            f === 0 ? 0xf97316 : 0xfacc15,
+            0.84
+          );
+          m.position.set(dxW * WORLD_SCALE + (f - 0.5) * 0.8, gy + 2.8 + f * 0.65, dyW * WORLD_SCALE);
+          m.scale.set(0.65 * fl, (1.2 + b._fireIntensity * 1.1) * fl, 0.65 * fl);
+        }
+      }
+    }
+    const ruins = game._fogRuins?.ruins;
+    if (Array.isArray(ruins)) {
+      for (const r of ruins) {
+        if (!r || r.discovered || this.vfxUsed >= 256) continue;
+        const dxW = wrapDX(camX, r.x);
+        const dyW = r.y - camY;
+        if (Math.abs(dxW) > 1100 || Math.abs(dyW) > 1100) continue;
+        const gy = this.sampleGroundHeight(r.x, r.y);
+        const ob = this._acquireVfxMesh(this._sharedGeos.box, 0xfacc15, 0xf59e0b, 0.82);
+        ob.position.set(dxW * WORLD_SCALE, gy + 1.8 + Math.sin(tSec * 3.5 + r.x) * 0.25, dyW * WORLD_SCALE);
+        ob.scale.set(0.55, 3.2, 0.55);
+        ob.rotation.y = tSec * 1.4;
+      }
+    }
+
     for (let i = this.vfxUsed; i < this.vfxMeshPool.length; i++) {
       this.vfxMeshPool[i].visible = false;
     }
@@ -1902,10 +1933,11 @@ export class Three3DWorldRenderer {
     const pe = game._physicsEngine;
     const zoomPunch = pe ? (pe.camZoomPunch || 0) : 0;
     const effZoom = Math.max(0.25, (game.cam.zoom || 1.0) * (1 + zoomPunch));
-    const baseDist = (this.duelPreset ? 18 : 42) / effZoom;
-    const dist = Math.max(8, Math.min(135, baseDist));
+    const directHero = Boolean(game._heroControl?.active);
+    const baseDist = (directHero ? 14 : (this.duelPreset ? 18 : 42)) / effZoom;
+    const dist = Math.max(7, Math.min(135, baseDist));
 
-    const targetY = this.sampleGroundHeight(game.cam.x, game.cam.y) + (this.duelPreset ? 1.5 : 0.6);
+    const targetY = this.sampleGroundHeight(game.cam.x, game.cam.y) + (directHero ? 1.8 : (this.duelPreset ? 1.5 : 0.6));
     const shakeX = pe && pe.camShakeIntensity > 0.1 ? pe.camShakeX * WORLD_SCALE * 0.55 : 0;
     const shakeY = pe && pe.camShakeIntensity > 0.1 ? pe.camShakeY * WORLD_SCALE * 0.55 : 0;
 

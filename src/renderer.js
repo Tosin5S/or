@@ -36,6 +36,8 @@ export const rendererMethods = {
         this.renderContinentsAndRiver(ctx, invTilt);
         this.renderYBufferEntities(ctx, invTilt);
         this.renderCombatAndArrowVFX(ctx, invTilt);
+        this._siege?.drawSiegeOverlay?.(ctx, this, invTilt);
+        this._fogRuins?.drawRuinsAndFog2D?.(ctx, this, invTilt);
     
         ctx.restore();
     
@@ -1781,6 +1783,8 @@ export const rendererMethods = {
             mctx.stroke();
         }
     
+        this._fogRuins?.drawMinimapOverlay?.(mctx, this, mw, mh, mapY);
+
         const camX = (this.cam.x / WORLD_W) * mw;
         const viewW = Math.max(8, Math.min(mw, (this.canvas.width / Math.max(0.05, this.cam.zoom) / WORLD_W) * mw));
         const halfV = viewW * 0.5;

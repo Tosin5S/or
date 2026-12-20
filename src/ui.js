@@ -11,7 +11,9 @@ const ALL_MODAL_PANELS = [
     'techForgePanel',
     'creatorPanel',
     'chroniclePanel',
-    'controlsHelpPanel'
+    'controlsHelpPanel',
+    'rpgForgePanel',
+    'arenaMapsPanel'
 ];
 
 function escapeHtml(val) {
@@ -85,7 +87,7 @@ export const uiMethods = {
             if (this.globeMode) {
                 this.globeYaw -= dx * 0.006;
                 this.globePitch = Math.max(-0.9, Math.min(0.9, this.globePitch + dy * 0.005));
-            } else {
+            } else if (!this._heroControl?.active) {
                 if (dragMoved && (this.cam.followSelected || this.duelCamActive)) {
                     this.cam.followSelected = false;
                     this.duelCamActive = false;
@@ -106,7 +108,14 @@ export const uiMethods = {
                     return;
                 }
             }
-            if (isDragging && !dragMoved) this.handleWorldTap(e.clientX, e.clientY, e.button === 2);
+            if (isDragging && !dragMoved) {
+                if (this._heroControl?.active && !this.globeMode) {
+                    if (e.button === 2) this._heroControl.performDirectBlock(this);
+                    else this._heroControl.performDirectAttack(this);
+                } else {
+                    this.handleWorldTap(e.clientX, e.clientY, e.button === 2);
+                }
+            }
             isDragging = false;
         });
     
@@ -218,7 +227,7 @@ export const uiMethods = {
             if (this.globeMode) {
                 this.globeYaw -= dx * 0.006;
                 this.globePitch = Math.max(-0.9, Math.min(0.9, this.globePitch + dy * 0.005));
-            } else {
+            } else if (!this._heroControl?.active) {
                 if (dragMoved && (this.cam.followSelected || this.duelCamActive)) {
                     this.cam.followSelected = false;
                     this.duelCamActive = false;
@@ -269,6 +278,11 @@ export const uiMethods = {
             const k = e.key.toLowerCase();
             this.keysDown.add(k);
             if (k === 'h') this.focusHeroT101s();
+            else if (k === 'j') this.togglePossessHero();
+            else if ((e.code === 'Space' || k === ' ') && this._heroControl?.active) {
+                e.preventDefault();
+                this._heroControl.performDirectDodge(this);
+            }
             else if (k === 'p') this.togglePause();
             else if (k === 'v') this.toggle3DMode();
             else if (k === 'c' && this.mode3D) this.toggle3DDuelPreset();
@@ -992,6 +1006,88 @@ export const uiMethods = {
 
     castHeroAbility(key) {
         return this._tactics?.castHeroAbility?.(this, key) || false;
+    },
+
+    togglePossessHero() {
+        return this._heroControl?.toggle?.(this) || false;
+    },
+
+    garrisonSelected() {
+        return this._siege?.garrisonSelectedUnits?.(this) || 0;
+    },
+
+    ungarrisonAll() {
+        return this._siege?.ungarrisonAll?.(this) || 0;
+    },
+
+    toggleGatehouses() {
+        return this._siege?.toggleGatehouses?.(this) || false;
+    },
+
+    toggleRpgForgePanel() {
+        hideOtherPanels('rpgForgePanel');
+        const el = typeof document !== 'undefined' ? document.getElementById('rpgForgePanel') : null;
+        if (el) {
+            el.classList.toggle('hidden');
+            if (!el.classList.contains('hidden')) this._rpgForge?.renderPanel?.(this);
+            return !el.classList.contains('hidden');
+        }
+        return false;
+    },
+
+    unlockHeroSkill(skillId) {
+        return this._rpgForge?.unlockSkill?.(this, skillId) || false;
+    },
+
+    forgeLegendaryArtifact(artifactId) {
+        return this._rpgForge?.forgeArtifact?.(this, artifactId) || false;
+    },
+
+    toggleFogOfWar() {
+        return this._fogRuins?.toggleFog?.(this) || false;
+    },
+
+    toggleArenaMapsPanel() {
+        hideOtherPanels('arenaMapsPanel');
+        const el = typeof document !== 'undefined' ? document.getElementById('arenaMapsPanel') : null;
+        if (el) {
+            el.classList.toggle('hidden');
+            return !el.classList.contains('hidden');
+        }
+        return false;
+    },
+
+    applyMapPreset(presetId) {
+        const ok = this._arenaMaps?.applyMapPreset?.(this, presetId) || false;
+        hideOtherPanels(null);
+        return ok;
+    },
+
+    launchArenaScenario(scenarioId) {
+        const res = this._arenaMaps?.launchArenaScenario?.(this, scenarioId) || null;
+        hideOtherPanels(null);
+        return res;
+    },
+
+    launchCustomArena() {
+        const readInt = (id, defVal) => {
+            const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
+            const n = el ? parseInt(el.value, 10) : defVal;
+            return Number.isFinite(n) ? n : defVal;
+        };
+        const allies = readInt('arenaAllyInput', 6);
+        const enemies = readInt('arenaEnemyInput', 12);
+        const bosses = readInt('arenaBossInput', 1);
+        const res = this._arenaMaps?.launchArenaScenario?.(this, 'custom', {
+            id: 'custom',
+            name: 'Custom Battle Arena',
+            icon: '⚔️',
+            allies,
+            enemies,
+            bosses
+        }) || null;
+        hideOtherPanels(null);
+        return res;
     },
 
     togglePhotoMode() {

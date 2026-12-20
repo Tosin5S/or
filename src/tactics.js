@@ -308,8 +308,9 @@ export class TacticalCommandEngine {
       hero.comboStep = 2;
       pe?.addDirectionalShake?.(8.5, hero.facing || 1, 0, 0.042);
       pe?.spawnBlenderVfx?.('shield_shatter', hero.x, hero.y - 10, 1.1, 0.45);
+      const blinkRad = game._rpgForge?.hasSkill?.('chain_blink') ? 155 : 110;
       for (const f of foes) {
-        if (Math.hypot(wrapDX(hero.x, f.x), f.y - hero.y) < 110 && !f.invincible) {
+        if (Math.hypot(wrapDX(hero.x, f.x), f.y - hero.y) < blinkRad && !f.invincible) {
           f.hp = Math.max(0, f.hp - 85);
           f.hitFlash = 0.22;
           game.applyKnockback?.(f, hero.x, hero.y, 240);
@@ -322,23 +323,35 @@ export class TacticalCommandEngine {
     } else if (abilityKey === 'earth') {
       const tx = nearestFoe ? nearestFoe.x : wrapX(hero.x + (hero.facing || 1) * 70);
       const ty = nearestFoe ? nearestFoe.y : hero.y;
+      const isMagma = Boolean(game._rpgForge?.hasSkill?.('magma_fissure'));
       pe?.triggerEarthbenderSeismicStomp?.(game, { ...hero, x: tx, y: ty });
+      if (isMagma) {
+        pe?.spawnGroundDecal?.(tx, ty, 'scorch', 54);
+        pe?.spawnSmokeOrSteam?.(tx, ty, 18, false, 14);
+        for (const b of game.buildings || []) {
+          if (b && !b._collapsed && b.owner === 'enemy' && Math.hypot(wrapDX(tx, b.x), b.y - ty) < 140) {
+            game._siege?.igniteBuilding?.(game, b, 0.65);
+          }
+        }
+      }
+      const earthDmg = isMagma ? 105 : 75;
       for (const f of foes) {
         if (Math.hypot(wrapDX(tx, f.x), f.y - ty) < 130 && !f.invincible) {
-          f.hp = Math.max(0, f.hp - 75);
+          f.hp = Math.max(0, f.hp - earthDmg);
           f.hitFlash = 0.2;
           game.applyKnockback?.(f, tx, ty, 260);
-          game._renderer3d?.spawnDamagePopup3D?.(f.x, f.y, '-75 🪨', '#fb923c');
-          if (f.hp <= 0) game.recordUnitKill?.(hero, f, 'Crushed by Earth Pillar', true);
+          game._renderer3d?.spawnDamagePopup3D?.(f.x, f.y, `-${earthDmg} ${isMagma ? '🌋' : '🪨'}`, '#fb923c');
+          if (f.hp <= 0) game.recordUnitKill?.(hero, f, isMagma ? 'Incinerated by Magma Fissure' : 'Crushed by Earth Pillar', true);
         }
       }
       game.sfx?.play?.('earth');
-      game.spawnFloatText?.(tx, ty - 38, '🪨 EARTH PILLAR!', '#fb923c');
+      game.spawnFloatText?.(tx, ty - 38, isMagma ? '🌋 MAGMA FISSURE!' : '🪨 EARTH PILLAR!', '#fb923c');
     } else if (abilityKey === 'tsunami') {
       const tx = nearestFoe ? nearestFoe.x : wrapX(hero.x + (hero.facing || 1) * 75);
       const ty = nearestFoe ? nearestFoe.y : hero.y;
-      pe?.spawnBlenderVfx?.('tsunami_wave', tx, ty, 1.45, 0.65);
-      pe?.spawnIcePatch?.(tx, ty, 56);
+      const isGlacial = Boolean(game._rpgForge?.hasSkill?.('glacial_surge'));
+      pe?.spawnBlenderVfx?.('tsunami_wave', tx, ty, isGlacial ? 1.7 : 1.45, 0.65);
+      pe?.spawnIcePatch?.(tx, ty, isGlacial ? 112 : 56);
       pe?.addDirectionalShake?.(6.5, hero.facing || 1, 0, 0.025);
       for (const f of foes) {
         if (Math.hypot(wrapDX(tx, f.x), f.y - ty) < 145 && !f.invincible) {

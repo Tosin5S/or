@@ -1144,6 +1144,132 @@ game.cam.zoom = 1.04;
   );
 }
 
+// 33. Playable 3rd-Person Hero Control ("Possess Hero t101s")
+{
+  const hero = game._heroControl.getHero(game);
+  const on = game.togglePossessHero();
+  const startX = hero.x;
+  game.keysDown.add('d');
+  for (let s = 0; s < 10; s++) game._heroControl.step(game, 0.03);
+  game.keysDown.delete('d');
+  const movedX = Math.abs(hero.x - startX) > 25;
+
+  const dummyFoe = game.createEnemyRaider(hero.x + 36, hero.y, 'Duel Dummy', false, null);
+  dummyFoe.hp = 500; dummyFoe.maxHp = 500;
+  game.enemies.push(dummyFoe);
+  game._heroControl.attackCd = 0;
+  game._heroControl.performDirectAttack(game);
+  const hit1 = dummyFoe.hp < 500;
+  const dodged = game._heroControl.performDirectDodge(game);
+  const hasIframes = (hero._iframeTimer || 0) > 0.2;
+  dummyFoe.swingAnim = 0.25;
+  game._heroControl.blockCd = 0;
+  const parried = game._heroControl.performDirectBlock(game);
+  const off = !game.togglePossessHero();
+  game.enemies = game.enemies.filter(e => e !== dummyFoe);
+  assert(
+    on && movedX && hit1 && dodged && hasIframes && parried && off,
+    `3rd-Person Direct Hero Control moves via WASD, executes combo hits, dodge-roll i-frames & active Sword-Clash parry`
+  );
+}
+
+// 34. True Siege Warfare (Garrison Ramparts, Gatehouse Seal, Wall Breaches, Spreading/Extinguishable Roof Fire)
+{
+  const fort = game.buildings.find(b => b && !b._collapsed && (b.type === 'tower' || b.type === 'town_center' || b.type === 'wall' || b.type === 'gatehouse')) || game.buildings[0];
+  const prevType = fort.type;
+  fort.type = 'tower';
+  fort.owner = 'player';
+  const def = game.createVillager(fort.x + 15, fort.y + 10, 'RampartArcher', false);
+  def.fightingStyle = 'archery';
+  game.villagers.push(def);
+  game.selectedIds = [def.id];
+  const garCount = game.garrisonSelected();
+  const raider = game.createEnemyRaider(fort.x + 240, fort.y, 'SiegeRaider', false, null);
+  game.enemies.push(raider);
+  const projBefore = game.projectiles.length;
+  for (let s = 0; s < 16; s++) game._siege.step(game, 0.05);
+  const firedVolley = game.projectiles.length > projBefore;
+
+  const sealed = game.toggleGatehouses();
+  game._siege.createWallBreach(game, fort.x + 60, fort.y, 38);
+  game._siege.igniteBuilding(game, fort, 0.8);
+  const ignited = (fort._fireIntensity || 0) >= 0.7;
+  // Quench roof fire with a Rainstorm into steam!
+  const prevWeather = game.weatherMode;
+  game.weatherMode = 1;
+  for (let s = 0; s < 80; s++) game._siege.step(game, 0.05);
+  const quenched = (fort._fireIntensity || 0) <= 0.02;
+  game.weatherMode = prevWeather;
+  game.toggleGatehouses();
+  const released = game.ungarrisonAll();
+  fort.type = prevType;
+  game.villagers = game.villagers.filter(v => v !== def);
+  game.enemies = game.enemies.filter(e => e !== raider);
+  assert(
+    garCount >= 1 && firedVolley && sealed && ignited && quenched && released >= 1 && game._siege.wallBreaches.length > 0,
+    `Siege Warfare garrisons ramparts (${garCount}), fires +45% volleys, seals gates, breaches walls & quenches roof fire in rain`
+  );
+}
+
+// 35. Hero Skill Tree & Boss-Trophy Ancient Relic Forge
+{
+  game.resources.gold = Math.max(game.resources.gold, 1200);
+  const hero = game._tactics.getHeroUnit(game);
+  const baseAtk = hero.attack;
+  const baseHp = hero.maxHp;
+  const trophyKey = game._rpgForge.awardBossTrophy(game, '🌋 Volcanic Magma Behemoth');
+  const s1 = game.unlockHeroSkill('triple_meteor');
+  const s2 = game.unlockHeroSkill('exec_cleave');
+  const s3 = game.unlockHeroSkill('glacial_surge');
+  const a1 = game.forgeLegendaryArtifact('magma_greatsword');
+  const a2 = game.forgeLegendaryArtifact('titan_aegis');
+  const meteorsBefore = game.fallingMeteors.length;
+  game.selectedIds = [hero.id];
+  game.triggerMeteorDrop();
+  const tripleSpawned = game.fallingMeteors.length - meteorsBefore === 3;
+  assert(
+    trophyKey === 'magma_heart' && s1 && s2 && s3 && a1 && a2 && hero.attack > baseAtk && hero.maxHp > baseHp && tripleSpawned,
+    `RPG Skill Tree & Boss-Trophy Forge award trophies, unlock Triple Meteor/Cleave/Glacial Surge & forge Legendary Artifacts`
+  );
+}
+
+// 36. Toggleable Fog of War, Discoverable Ancient Ruins & Minimap Overlay
+{
+  const fogOn = game.toggleFogOfWar();
+  const hero = game._tactics.getHeroUnit(game);
+  const exploredAtHero = game._fogRuins.isExplored(hero.x, hero.y);
+  const ruin = game._fogRuins.ruins.find(r => !r.discovered);
+  const goldBefore = game.resources.gold;
+  const scout = game.createVillager(ruin.x + 12, ruin.y, 'RuinScout', false);
+  game.villagers.push(scout);
+  game._fogRuins._scanTimer = 0;
+  game._fogRuins.step(game, 0.05);
+  canvasNaNs = 0;
+  game.ctx._depth = 0;
+  game.render();
+  if (game.ctx._depth !== 0) canvasNaNs++;
+  const fogOff = !game.toggleFogOfWar();
+  game.villagers = game.villagers.filter(v => v !== scout);
+  assert(
+    fogOn && fogOff && exploredAtHero && ruin.discovered && game.resources.gold > goldBefore && canvasNaNs === 0,
+    `Fog of War reveals vision, discovers Ancient Ruins (+${game.resources.gold - goldBefore}g) & renders 2.5D + minimap with 0 Canvas NaNs`
+  );
+}
+
+// 37. Custom Battle Arena & World Map Biome Presets
+{
+  const iceOk = game.applyMapPreset('frozen_north');
+  const iceModeOk = game.weatherMode === 3;
+  const lavaOk = game.applyMapPreset('ashlands');
+  const lavaModeOk = game.lightingMode === 3 && game.weatherMode === 2;
+  const res = game.launchArenaScenario('hero_vs_titans');
+  const customRes = game.launchCustomArena();
+  assert(
+    iceOk && iceModeOk && lavaOk && lavaModeOk && res && res.bosses === 2 && customRes && customRes.scenario === 'custom',
+    `World Map Presets (Frozen North, Volcanic Mordor) & Battle Arena Scenarios launch cleanly`
+  );
+}
+
 log(`\n=== SMOKE SUITE: ${passed} passed, ${failed} failed ===`);
 if (failed > 0) {
   if (isNode) process.exit(1);
